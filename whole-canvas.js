@@ -1,21 +1,512 @@
-/* Scale one complete desktop viewport. No game/save state is accessed. */
-(function(root,factory){const api=factory();if(typeof module==='object')module.exports=api;else api.mount(root)})(typeof window!=='undefined'?window:this,()=>{
- const design={width:1920,height:1080};
- const eligible=v=>v.coarse&&v.width>v.height&&Math.min(v.screenWidth,v.screenHeight)<=600&&Math.max(v.screenWidth,v.screenHeight)<=1400;
- function geometry(width,height,zoom=1){const fit=Math.min(width/design.width,height/design.height),scale=fit*zoom,w=design.width*scale,h=design.height*scale;return {fit,scale,width:w,height:h,left:Math.max(0,(width-w)/2),top:Math.max(0,(height-h)/2),surfaceWidth:Math.max(width,w),surfaceHeight:Math.max(height,h)}}
- function mount(win){const doc=win.document,frame=doc.getElementById('game-frame'),viewport=doc.getElementById('canvas-viewport'),surface=doc.getElementById('canvas-surface'),holder=doc.getElementById('canvas-holder'),tools=doc.getElementById('canvas-tools');let zoom=1,g=null,active=false,gesture=null,raf=0;
- const query=new URLSearchParams(win.location.search),preview=query.get('canvas-preview'),size=/^(667x250|720x255|844x270|932x350)$/.test(preview||'')?preview.split('x').map(Number):null;query.delete('canvas-preview');frame.src='desktop-game.html'+(query.size?'?'+query.toString():'')+win.location.hash;
- const notify=()=>frame.contentWindow?.postMessage({type:'whole-canvas-mode',active},win.location.origin);
- function paint(anchor){const vw=doc.documentElement.clientWidth,vh=Math.min(doc.documentElement.clientHeight,(win.visualViewport?.height||win.innerHeight)*(win.visualViewport?.scale||1));const w=size?size[0]:vw,h=size?size[1]:vh;const next=!!size||eligible({width:w,height:h,coarse:win.matchMedia('(pointer:coarse)').matches,screenWidth:win.screen.width,screenHeight:win.screen.height});if(next!==active){active=next;zoom=1;notify()}doc.documentElement.toggleAttribute('data-whole-canvas',active);tools.hidden=!active;
- Object.assign(viewport.style,{left:(size?(vw-w)/2:0)+'px',top:(size?(vh-h)/2:0)+'px',width:w+'px',height:h+'px'});
- if(!active){g=null;Object.assign(surface.style,{width:'100%',height:'100%'});Object.assign(holder.style,{left:'0',top:'0',width:'100%',height:'100%'});Object.assign(frame.style,{width:'100%',height:'100%',zoom:'1',transform:'none'});return}
- g=geometry(w,h,zoom);Object.assign(surface.style,{width:g.surfaceWidth+'px',height:g.surfaceHeight+'px'});Object.assign(holder.style,{left:g.left+'px',top:g.top+'px',width:g.width+'px',height:g.height+'px'});Object.assign(frame.style,{width:design.width+'px',height:design.height+'px',zoom:'1',transform:'none'});if(win.CSS?.supports('zoom','1'))frame.style.zoom=String(g.scale);else frame.style.transform=`scale(${g.scale})`;
- const rect=viewport.getBoundingClientRect();Object.assign(tools.style,{left:(rect.right-146)+'px',top:(rect.top+4)+'px'});doc.getElementById('canvas-ratio').textContent=Math.round(zoom*100)+'%';
- if(anchor){viewport.scrollLeft=anchor.x*g.scale+g.left-anchor.screenX;viewport.scrollTop=anchor.y*g.scale+g.top-anchor.screenY}else if(zoom===1){viewport.scrollLeft=0;viewport.scrollTop=0}}
- function change(value){if(!g)return;const rect=viewport.getBoundingClientRect(),anchor={x:(viewport.scrollLeft+rect.width/2-g.left)/g.scale,y:(viewport.scrollTop+rect.height/2-g.top)/g.scale,screenX:rect.width/2,screenY:rect.height/2};zoom=Math.max(1,Math.min(5,value));paint(anchor)}
- doc.getElementById('canvas-plus').onclick=()=>change(zoom*1.35);doc.getElementById('canvas-minus').onclick=()=>change(zoom/1.35);doc.getElementById('canvas-reset').onclick=()=>{zoom=1;paint()};
- frame.addEventListener('load',notify);win.addEventListener('message',e=>{if(e.source!==frame.contentWindow||e.origin!==win.location.origin||!active)return;const d=e.data;if(d?.type==='whole-canvas-pinch-start'&&[d.x,d.y].every(Number.isFinite)){gesture={zoom,x:d.x,y:d.y,screenX:d.x*g.scale+g.left-viewport.scrollLeft,screenY:d.y*g.scale+g.top-viewport.scrollTop}}else if(d?.type==='whole-canvas-pinch'&&gesture&&[d.ratio,d.dx,d.dy].every(Number.isFinite)){zoom=Math.max(1,Math.min(5,gesture.zoom*d.ratio));paint({x:gesture.x,y:gesture.y,screenX:gesture.screenX+d.dx,screenY:gesture.screenY+d.dy})}else if(d?.type==='whole-canvas-pinch-end')gesture=null});
- const schedule=()=>{if((win.visualViewport?.scale||1)>1.01)return;if(!raf)raf=win.requestAnimationFrame(()=>{raf=0;paint()})};win.addEventListener('resize',schedule,{passive:true});win.addEventListener('orientationchange',schedule,{passive:true});win.visualViewport?.addEventListener('resize',schedule,{passive:true});paint();
- }
- return {design,eligible,geometry,mount};
+/* Unified 1920x1080 viewport scaler, Fullscreen API controller, and portrait guide.
+   Preserves exact 16:9 aspect ratio, pointer coordinates, and game/save state. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else api.mount(root);
+})(typeof window !== 'undefined' ? window : globalThis, () => {
+  const design = { width: 1920, height: 1080 };
+
+  function clampPositive(n, fallback) {
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  function computeLayout(opts) {
+    const vw = clampPositive(opts.viewportWidth, design.width);
+    const vh = clampPositive(opts.viewportHeight, design.height);
+    const safe = {
+      top: Math.max(0, Number(opts.safe?.top) || 0),
+      right: Math.max(0, Number(opts.safe?.right) || 0),
+      bottom: Math.max(0, Number(opts.safe?.bottom) || 0),
+      left: Math.max(0, Number(opts.safe?.left) || 0)
+    };
+    const screen = opts.screen || 'title';
+    const showButton = opts.showButton !== false;
+    const btnWidth = clampPositive(opts.buttonWidth, 184);
+    const btnHeight = clampPositive(opts.buttonHeight, 44);
+
+    const availW = Math.max(1, vw - safe.left - safe.right);
+    const availH = Math.max(1, vh - safe.top - safe.bottom);
+
+    const baseScale = Math.min(availW / design.width, availH / design.height);
+    const baseW = design.width * baseScale;
+    const baseH = design.height * baseScale;
+    const topLetterbox = Math.max(0, (availH - baseH) / 2);
+    const rightPillarbox = Math.max(0, (availW - baseW) / 2);
+
+    let laneHeight = 0;
+    let compactLane = false;
+    let buttonPlacement = 'title-overlay';
+
+    if (showButton) {
+      if (topLetterbox >= btnHeight + 20) {
+        buttonPlacement = 'top-letterbox';
+      } else if (rightPillarbox >= btnWidth + 16) {
+        buttonPlacement = 'right-pillarbox';
+      } else if (screen === 'title') {
+        // Open stained-glass area to the right of the title logo (x >= 1670 in 1920x1080)
+        // or above the logo (y <= 65 in 1920x1080)
+        const clearRight = (design.width - 1670) * baseScale + rightPillarbox;
+        const clearTop = 65 * baseScale + topLetterbox;
+        if (clearRight >= btnWidth + 20 || clearTop >= btnHeight + 26) {
+          buttonPlacement = 'title-overlay';
+        } else {
+          compactLane = availH < 520;
+          const desiredLane = compactLane ? 48 : Math.max(60, btnHeight + 18);
+          laneHeight = Math.min(desiredLane, Math.max(44, Math.floor(availH * 0.14)));
+          buttonPlacement = 'dedicated-lane';
+        }
+      } else {
+        compactLane = availH < 520;
+        const desiredLane = compactLane ? 46 : Math.max(60, btnHeight + 18);
+        // Never let the utility lane exceed 14% of tiny viewports
+        laneHeight = Math.min(desiredLane, Math.max(42, Math.floor(availH * 0.14)));
+        buttonPlacement = 'dedicated-lane';
+      }
+    }
+
+    const stageAvailH = Math.max(1, availH - laneHeight);
+    const scale = Math.min(availW / design.width, stageAvailH / design.height);
+    const width = design.width * scale;
+    const height = design.height * scale;
+    const left = safe.left + (availW - width) / 2;
+    const top = safe.top + laneHeight + (stageAvailH - height) / 2;
+
+    const effectiveBtnH = compactLane ? Math.min(btnHeight, 36) : btnHeight;
+    let buttonTop = safe.top + 22;
+    let buttonRight = safe.right + 12;
+
+    if (buttonPlacement === 'top-letterbox') {
+      // Anchor comfortably above the game frame rather than pressed against the very top edge
+      const desired = top - effectiveBtnH - 12;
+      buttonTop = Math.max(safe.top + 12, desired);
+      buttonRight = Math.max(safe.right + 12, vw - (left + width));
+    } else if (buttonPlacement === 'right-pillarbox') {
+      buttonTop = Math.max(safe.top + 24, top + 24);
+      buttonRight = safe.right + 14;
+    } else if (buttonPlacement === 'dedicated-lane') {
+      const bottomPad = compactLane ? 4 : 6;
+      buttonTop = Math.max(safe.top + (compactLane ? 6 : 12), safe.top + laneHeight - effectiveBtnH - bottomPad);
+      buttonRight = safe.right + 12;
+    } else {
+      // title-overlay: sit comfortably lower in the open top-right stained-glass corner of the title plate
+      const stageRightInset = Math.max(0, vw - (left + width));
+      const clearRight = (design.width - 1670) * scale + Math.max(0, (availW - width) / 2);
+      const preferredTop =
+        clearRight >= btnWidth + 20
+          ? top + Math.round(Math.min(36, Math.max(20, height * 0.032)))
+          : safe.top + 16;
+      buttonTop = Math.max(safe.top + 16, preferredTop);
+      buttonRight = Math.max(safe.right + 14, stageRightInset + Math.round(Math.min(22, Math.max(12, width * 0.012))));
+    }
+
+    return {
+      scale,
+      width,
+      height,
+      left,
+      top,
+      availW,
+      availH,
+      laneHeight,
+      compactLane,
+      buttonPlacement,
+      buttonTop,
+      buttonRight,
+      safe
+    };
+  }
+
+  function shouldSuggestLandscape(info) {
+    const w = clampPositive(info.width, 1920);
+    const h = clampPositive(info.height, 1080);
+    if (w >= h) return false;
+    const screenMin = Math.min(
+      clampPositive(info.screenWidth, w),
+      clampPositive(info.screenHeight, h)
+    );
+    return (!!info.coarse || w <= 540) && screenMin <= 1024;
+  }
+
+  function getFullscreenElement(doc) {
+    return (
+      doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.mozFullScreenElement ||
+      doc.msFullscreenElement ||
+      null
+    );
+  }
+
+  function isFullscreenSupported(doc) {
+    const el = doc.documentElement;
+    if (!el) return false;
+    const hasRequest = !!(
+      el.requestFullscreen ||
+      el.webkitRequestFullscreen ||
+      el.mozRequestFullScreen ||
+      el.msRequestFullscreen
+    );
+    if (!hasRequest) return false;
+    if (typeof doc.fullscreenEnabled === 'boolean') return doc.fullscreenEnabled;
+    if (typeof doc.webkitFullscreenEnabled === 'boolean') return doc.webkitFullscreenEnabled;
+    if (typeof doc.mozFullScreenEnabled === 'boolean') return doc.mozFullScreenEnabled;
+    if (typeof doc.msFullscreenEnabled === 'boolean') return doc.msFullscreenEnabled;
+    return true;
+  }
+
+  function isStandaloneMode(win) {
+    try {
+      if (win.navigator?.standalone === true) return true;
+      if (win.matchMedia?.('(display-mode: fullscreen)').matches) return true;
+      if (win.matchMedia?.('(display-mode: standalone)').matches) return true;
+    } catch {}
+    return false;
+  }
+
+  function isIOSDevice(win) {
+    const ua = String(win.navigator?.userAgent || '');
+    const platform = String(win.navigator?.platform || '');
+    const maxTouch = Number(win.navigator?.maxTouchPoints) || 0;
+    return /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
+  }
+
+  function requestDocFullscreen(doc) {
+    const el = doc.documentElement;
+    const fn =
+      el.requestFullscreen ||
+      el.webkitRequestFullscreen ||
+      el.mozRequestFullScreen ||
+      el.msRequestFullscreen;
+    if (!fn) return Promise.reject(new Error('Fullscreen API is not supported'));
+    try {
+      const res = fn.call(el, { navigationUI: 'hide' });
+      return res && typeof res.then === 'function' ? res : Promise.resolve();
+    } catch {
+      try {
+        const res = fn.call(el);
+        return res && typeof res.then === 'function' ? res : Promise.resolve();
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    }
+  }
+
+  function exitDocFullscreen(doc) {
+    const fn =
+      doc.exitFullscreen ||
+      doc.webkitExitFullscreen ||
+      doc.mozCancelFullScreen ||
+      doc.msExitFullscreen;
+    if (!fn) return Promise.reject(new Error('Exit Fullscreen API is not supported'));
+    try {
+      const res = fn.call(doc);
+      return res && typeof res.then === 'function' ? res : Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  function readSafeInsets(win, probe) {
+    if (!probe || typeof win.getComputedStyle !== 'function') {
+      return { top: 0, right: 0, bottom: 0, left: 0 };
+    }
+    const cs = win.getComputedStyle(probe);
+    return {
+      top: parseFloat(cs.paddingTop) || 0,
+      right: parseFloat(cs.paddingRight) || 0,
+      bottom: parseFloat(cs.paddingBottom) || 0,
+      left: parseFloat(cs.paddingLeft) || 0
+    };
+  }
+
+  function mount(win) {
+    const doc = win.document;
+    const frame = doc.getElementById('game-frame');
+    const holder = doc.getElementById('canvas-holder');
+    const probe = doc.getElementById('safe-probe');
+    const fsBtn = doc.getElementById('fs-toggle-btn');
+    const fsLane = doc.getElementById('fs-lane');
+    const fsIconExpand = doc.getElementById('fs-icon-expand');
+    const fsIconExit = doc.getElementById('fs-icon-exit');
+    const fsLabel = doc.getElementById('fs-btn-label');
+    const rotateGuide = doc.getElementById('rotate-guide');
+    const rotateDismissBtn = doc.getElementById('rotate-dismiss-btn');
+    const fsNotice = doc.getElementById('fs-notice');
+    const fsNoticeTitle = doc.getElementById('fs-notice-title');
+    const fsNoticeBody = doc.getElementById('fs-notice-body');
+    const fsNoticeClose = doc.getElementById('fs-notice-close');
+
+    if (!frame || !holder) return;
+
+    let currentScreen = 'title';
+    let rotateDismissed = false;
+    let rafId = 0;
+    let noticeTimer = 0;
+    let settleTimers = [];
+
+    const query = new URLSearchParams(win.location.search);
+    query.delete('canvas-preview');
+    frame.src =
+      'desktop-game.html' +
+      (query.size ? '?' + query.toString() : '') +
+      (win.location.hash || '');
+
+    function hideNotice() {
+      if (noticeTimer) {
+        win.clearTimeout(noticeTimer);
+        noticeTimer = 0;
+      }
+      if (fsNotice) fsNotice.hidden = true;
+    }
+
+    function showNotice(title, body, autoHideMs = 6000) {
+      if (!fsNotice || !fsNoticeTitle || !fsNoticeBody) return;
+      hideNotice();
+      fsNoticeTitle.textContent = title;
+      fsNoticeBody.textContent = body;
+      fsNotice.hidden = false;
+      if (autoHideMs > 0) {
+        noticeTimer = win.setTimeout(hideNotice, autoHideMs);
+      }
+    }
+
+    function syncFullscreenButton() {
+      if (!fsBtn) return;
+      const inFullscreen = !!getFullscreenElement(doc);
+      const standalone = isStandaloneMode(win);
+      const supported = isFullscreenSupported(doc);
+
+      // If already launched as a standalone Home Screen Web App and API fullscreen is unavailable,
+      // the user is already in full-screen web-app chrome; keep the screen clean.
+      const shouldShow = !(standalone && !supported);
+      fsBtn.hidden = !shouldShow;
+      fsBtn.dataset.fullscreen = inFullscreen ? 'true' : 'false';
+      fsBtn.setAttribute('aria-pressed', inFullscreen ? 'true' : 'false');
+      fsBtn.setAttribute(
+        'aria-label',
+        inFullscreen ? '全画面表示を解除' : '全画面表示に切り替え'
+      );
+      if (fsIconExpand) {
+        if (inFullscreen) fsIconExpand.setAttribute('hidden', '');
+        else fsIconExpand.removeAttribute('hidden');
+      }
+      if (fsIconExit) {
+        if (inFullscreen) fsIconExit.removeAttribute('hidden');
+        else fsIconExit.setAttribute('hidden', '');
+      }
+      if (fsLabel) fsLabel.textContent = inFullscreen ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+    }
+
+    function measureViewport() {
+      const vv = win.visualViewport;
+      const docW = doc.documentElement.clientWidth || win.innerWidth || design.width;
+      const docH = doc.documentElement.clientHeight || win.innerHeight || design.height;
+      // Avoid shrinking when user pinch-zooms browser UI; otherwise track visualViewport closely
+      const zoomScale = vv && Number.isFinite(vv.scale) ? vv.scale : 1;
+      const vw = vv && zoomScale <= 1.02 ? Math.min(docW, vv.width) : docW;
+      const vh = vv && zoomScale <= 1.02 ? Math.min(docH, vv.height) : docH;
+      return {
+        width: Math.max(1, Math.round(vw)),
+        height: Math.max(1, Math.round(vh))
+      };
+    }
+
+    function paint() {
+      syncFullscreenButton();
+      const vp = measureViewport();
+      const safe = readSafeInsets(win, probe);
+      const showButton = !!(fsBtn && !fsBtn.hidden);
+      const btnRect = showButton ? fsBtn.getBoundingClientRect() : null;
+      const btnWidth = btnRect && btnRect.width > 40 ? btnRect.width : 186;
+      const btnHeight = btnRect && btnRect.height > 20 ? btnRect.height : 44;
+
+      const layout = computeLayout({
+        viewportWidth: vp.width,
+        viewportHeight: vp.height,
+        safe,
+        screen: currentScreen,
+        showButton,
+        buttonWidth: btnWidth,
+        buttonHeight: btnHeight
+      });
+
+      holder.style.left = `${layout.left}px`;
+      holder.style.top = `${layout.top}px`;
+      holder.style.width = `${layout.width}px`;
+      holder.style.height = `${layout.height}px`;
+      frame.style.width = `${design.width}px`;
+      frame.style.height = `${design.height}px`;
+      frame.style.transform = `scale(${layout.scale})`;
+
+      if (fsLane) {
+        if (layout.laneHeight > 0 && showButton) {
+          fsLane.hidden = false;
+          fsLane.style.height = `${safe.top + layout.laneHeight}px`;
+        } else {
+          fsLane.hidden = true;
+        }
+      }
+
+      if (fsBtn && showButton) {
+        fsBtn.classList.toggle('compact-lane', layout.compactLane);
+        fsBtn.style.top = `${layout.buttonTop}px`;
+        fsBtn.style.right = `${layout.buttonRight}px`;
+        fsBtn.dataset.placement = layout.buttonPlacement;
+      }
+
+      if (rotateGuide) {
+        const coarse = !!win.matchMedia?.('(pointer: coarse)').matches;
+        const suggest = shouldSuggestLandscape({
+          width: vp.width,
+          height: vp.height,
+          coarse,
+          screenWidth: win.screen?.width || vp.width,
+          screenHeight: win.screen?.height || vp.height
+        });
+        rotateGuide.hidden = !suggest || rotateDismissed;
+      }
+
+      doc.documentElement.dataset.scale = layout.scale.toFixed(4);
+      doc.documentElement.dataset.screen = currentScreen;
+      notifyChild();
+    }
+
+    function notifyChild() {
+      try {
+        frame.contentWindow?.postMessage(
+          {
+            type: 'unified-viewport-sync',
+            fullscreen: !!getFullscreenElement(doc)
+          },
+          win.location.origin
+        );
+      } catch {}
+    }
+
+    function schedule(withSettle = false) {
+      if (!rafId) {
+        rafId = win.requestAnimationFrame(() => {
+          rafId = 0;
+          paint();
+        });
+      }
+      if (withSettle) {
+        for (const id of settleTimers) win.clearTimeout(id);
+        settleTimers = [
+          win.setTimeout(paint, 120),
+          win.setTimeout(paint, 340)
+        ];
+      }
+    }
+
+    function toggleFullscreen() {
+      hideNotice();
+      const inFullscreen = !!getFullscreenElement(doc);
+      if (inFullscreen) {
+        exitDocFullscreen(doc)
+          .then(() => schedule(true))
+          .catch(() => {
+            showNotice(
+              '全画面の解除に失敗しました',
+              'ブラウザーの「Esc」キーまたは戻る操作で全画面を解除できます。'
+            );
+          });
+        return;
+      }
+
+      if (!isFullscreenSupported(doc)) {
+        if (isIOSDevice(win)) {
+          showNotice(
+            'iPhoneでの全画面表示について',
+            'Safariの共有ボタン（□↑）から「ホーム画面に追加」をして起動すると、アドレスバーなしの全画面Webアプリとしてプレイできます。このまま通常表示でも問題なく遊べます。',
+            0
+          );
+        } else {
+          showNotice(
+            '全画面表示に対応していない環境です',
+            'お使いのブラウザーまたは表示環境では全画面APIを利用できません。通常表示のまま快適にお遊びいただけます。'
+          );
+        }
+        return;
+      }
+
+      requestDocFullscreen(doc)
+        .then(() => schedule(true))
+        .catch(() => {
+          if (isIOSDevice(win)) {
+            showNotice(
+              'iPhoneでの全画面表示について',
+              '共有ボタン（□↑）→「ホーム画面に追加」から起動すると、全画面Webアプリとしてプレイできます。このまま通常表示でも遊べます。',
+              0
+            );
+          } else {
+            showNotice(
+              '全画面表示に切り替えられませんでした',
+              'ブラウザーの設定や埋め込み制限により全画面を開始できませんでした。通常表示のままプレイを続けられます。'
+            );
+          }
+        });
+    }
+
+    if (fsBtn) {
+      fsBtn.addEventListener('click', toggleFullscreen);
+    }
+    if (fsNoticeClose) {
+      fsNoticeClose.addEventListener('click', hideNotice);
+    }
+    if (rotateDismissBtn) {
+      rotateDismissBtn.addEventListener('click', () => {
+        rotateDismissed = true;
+        if (rotateGuide) rotateGuide.hidden = true;
+      });
+    }
+
+    frame.addEventListener('load', () => {
+      paint();
+    });
+
+    win.addEventListener('message', (e) => {
+      if (e.source !== frame.contentWindow || e.origin !== win.location.origin) return;
+      const d = e.data;
+      if (d?.type === 'game-screen-state' && typeof d.screen === 'string') {
+        const next = d.screen === 'title' || d.screen === 'novel' ? d.screen : 'gameplay';
+        if (next !== currentScreen) {
+          currentScreen = next;
+          schedule(false);
+        }
+      }
+    });
+
+    const onResize = () => schedule(false);
+    const onTransition = () => schedule(true);
+
+    win.addEventListener('resize', onResize, { passive: true });
+    win.addEventListener('orientationchange', onTransition, { passive: true });
+    win.visualViewport?.addEventListener('resize', onResize, { passive: true });
+    win.visualViewport?.addEventListener('scroll', onResize, { passive: true });
+
+    for (const evt of [
+      'fullscreenchange',
+      'webkitfullscreenchange',
+      'mozfullscreenchange',
+      'MSFullscreenChange'
+    ]) {
+      doc.addEventListener(evt, onTransition);
+    }
+
+    paint();
+    // Re-measure once fonts/button width settle
+    win.setTimeout(paint, 60);
+  }
+
+  return {
+    design,
+    computeLayout,
+    shouldSuggestLandscape,
+    isFullscreenSupported,
+    isStandaloneMode,
+    isIOSDevice,
+    mount
+  };
 });

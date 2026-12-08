@@ -1030,12 +1030,11 @@ body.image-shop-mode #view{display:block!important;flex:none!important;height:au
 #opening .opening-title p{font-size:29px}
 #opening .opening-title .entry-prompt{font-size:24px}
 #opening .opening-title .skip{font-size:23px;min-height:58px}
-/* Very small viewports and high browser zoom use a pannable plate instead of
-   shrinking text and hit targets below a useful touch size. */
+/* Keep every 1920x1080 plate uniformly centered across all viewport sizes. */
 @media (max-width:899px), (max-height:569px){
- body.image-shop-mode .app-shell{justify-content:flex-start;align-items:flex-start;overflow:auto;overscroll-behavior:contain}
- .shop-image-frame,.codex-image-frame,.title-image-frame,.opening-frame{flex:none;margin:0}
- .title-screen,#opening{justify-content:flex-start;align-items:flex-start;overflow:auto;overscroll-behavior:contain}
+ body.image-shop-mode .app-shell{justify-content:center;align-items:center;overflow:hidden}
+ .shop-image-frame,.codex-image-frame,.title-image-frame,.opening-frame{flex:none;margin:auto}
+ .title-screen,#opening{justify-content:center;align-items:center;overflow:hidden}
  #opening .opening-stage,#opening .opening-title{transform-origin:top left}
 }
 
