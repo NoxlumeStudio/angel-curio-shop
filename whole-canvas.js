@@ -1,5 +1,6 @@
 /* Unified 1920x1080 viewport scaler, Fullscreen API controller, and portrait guide.
-   Preserves exact 16:9 aspect ratio, pointer coordinates, and game/save state. */
+   Preserves exact 16:9 aspect ratio (100% full-size during gameplay), pointer coordinates,
+   and game/save state. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -21,7 +22,9 @@
       left: Math.max(0, Number(opts.safe?.left) || 0)
     };
     const screen = opts.screen || 'title';
-    const showButton = opts.showButton !== false;
+    // Outer Fullscreen button is shown on the Title screen only; during gameplay/novel
+    // the game stage gets 100% of the viewport with zero top lane or floating overlay.
+    const showButton = screen === 'title' && opts.showButton !== false;
     const btnWidth = clampPositive(opts.buttonWidth, 184);
     const btnHeight = clampPositive(opts.buttonHeight, 44);
 
@@ -36,14 +39,14 @@
 
     let laneHeight = 0;
     let compactLane = false;
-    let buttonPlacement = 'title-overlay';
+    let buttonPlacement = 'none';
 
     if (showButton) {
       if (topLetterbox >= btnHeight + 20) {
         buttonPlacement = 'top-letterbox';
       } else if (rightPillarbox >= btnWidth + 16) {
         buttonPlacement = 'right-pillarbox';
-      } else if (screen === 'title') {
+      } else {
         // Open stained-glass area to the right of the title logo (x >= 1670 in 1920x1080)
         // or above the logo (y <= 65 in 1920x1080)
         const clearRight = (design.width - 1670) * baseScale + rightPillarbox;
@@ -56,12 +59,6 @@
           laneHeight = Math.min(desiredLane, Math.max(44, Math.floor(availH * 0.14)));
           buttonPlacement = 'dedicated-lane';
         }
-      } else {
-        compactLane = availH < 520;
-        const desiredLane = compactLane ? 46 : Math.max(60, btnHeight + 18);
-        // Never let the utility lane exceed 14% of tiny viewports
-        laneHeight = Math.min(desiredLane, Math.max(42, Math.floor(availH * 0.14)));
-        buttonPlacement = 'dedicated-lane';
       }
     }
 
@@ -77,7 +74,6 @@
     let buttonRight = safe.right + 12;
 
     if (buttonPlacement === 'top-letterbox') {
-      // Anchor comfortably above the game frame rather than pressed against the very top edge
       const desired = top - effectiveBtnH - 12;
       buttonTop = Math.max(safe.top + 12, desired);
       buttonRight = Math.max(safe.right + 12, vw - (left + width));
@@ -88,8 +84,7 @@
       const bottomPad = compactLane ? 4 : 6;
       buttonTop = Math.max(safe.top + (compactLane ? 6 : 12), safe.top + laneHeight - effectiveBtnH - bottomPad);
       buttonRight = safe.right + 12;
-    } else {
-      // title-overlay: sit comfortably lower in the open top-right stained-glass corner of the title plate
+    } else if (buttonPlacement === 'title-overlay') {
       const stageRightInset = Math.max(0, vw - (left + width));
       const clearRight = (design.width - 1670) * scale + Math.max(0, (availW - width) / 2);
       const preferredTop =
@@ -225,6 +220,8 @@
     const frame = doc.getElementById('game-frame');
     const holder = doc.getElementById('canvas-holder');
     const probe = doc.getElementById('safe-probe');
+    const fsWrap = doc.getElementById('fs-control-wrap');
+    const fsHint = doc.getElementById('fs-recommend-hint');
     const fsBtn = doc.getElementById('fs-toggle-btn');
     const fsLane = doc.getElementById('fs-lane');
     const fsIconExpand = doc.getElementById('fs-icon-expand');
@@ -271,38 +268,51 @@
       }
     }
 
+    function getState() {
+      return {
+        active: !!getFullscreenElement(doc),
+        supported: isFullscreenSupported(doc),
+        standalone: isStandaloneMode(win),
+        isIOS: isIOSDevice(win)
+      };
+    }
+
     function syncFullscreenButton() {
       if (!fsBtn) return;
-      const inFullscreen = !!getFullscreenElement(doc);
-      const standalone = isStandaloneMode(win);
-      const supported = isFullscreenSupported(doc);
+      const st = getState();
+      // Show the outer button only on the Title screen (and hide if already in standalone without API)
+      const shouldShow = currentScreen === 'title' && !(st.standalone && !st.supported);
 
-      // If already launched as a standalone Home Screen Web App and API fullscreen is unavailable,
-      // the user is already in full-screen web-app chrome; keep the screen clean.
-      const shouldShow = !(standalone && !supported);
+      if (fsWrap) {
+        fsWrap.hidden = !shouldShow;
+        fsWrap.dataset.fullscreen = st.active ? 'true' : 'false';
+      }
+      if (fsHint) {
+        fsHint.hidden = !(shouldShow && !st.active);
+      }
+
       fsBtn.hidden = !shouldShow;
-      fsBtn.dataset.fullscreen = inFullscreen ? 'true' : 'false';
-      fsBtn.setAttribute('aria-pressed', inFullscreen ? 'true' : 'false');
+      fsBtn.dataset.fullscreen = st.active ? 'true' : 'false';
+      fsBtn.setAttribute('aria-pressed', st.active ? 'true' : 'false');
       fsBtn.setAttribute(
         'aria-label',
-        inFullscreen ? '全画面表示を解除' : '全画面表示に切り替え'
+        st.active ? '全画面表示を解除' : '全画面表示に切り替え'
       );
       if (fsIconExpand) {
-        if (inFullscreen) fsIconExpand.setAttribute('hidden', '');
+        if (st.active) fsIconExpand.setAttribute('hidden', '');
         else fsIconExpand.removeAttribute('hidden');
       }
       if (fsIconExit) {
-        if (inFullscreen) fsIconExit.removeAttribute('hidden');
+        if (st.active) fsIconExit.removeAttribute('hidden');
         else fsIconExit.setAttribute('hidden', '');
       }
-      if (fsLabel) fsLabel.textContent = inFullscreen ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+      if (fsLabel) fsLabel.textContent = st.active ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
     }
 
     function measureViewport() {
       const vv = win.visualViewport;
       const docW = doc.documentElement.clientWidth || win.innerWidth || design.width;
       const docH = doc.documentElement.clientHeight || win.innerHeight || design.height;
-      // Avoid shrinking when user pinch-zooms browser UI; otherwise track visualViewport closely
       const zoomScale = vv && Number.isFinite(vv.scale) ? vv.scale : 1;
       const vw = vv && zoomScale <= 1.02 ? Math.min(docW, vv.width) : docW;
       const vh = vv && zoomScale <= 1.02 ? Math.min(docH, vv.height) : docH;
@@ -350,9 +360,10 @@
 
       if (fsBtn && showButton) {
         fsBtn.classList.toggle('compact-lane', layout.compactLane);
-        fsBtn.style.top = `${layout.buttonTop}px`;
-        fsBtn.style.right = `${layout.buttonRight}px`;
         fsBtn.dataset.placement = layout.buttonPlacement;
+        const anchorEl = fsWrap || fsBtn;
+        anchorEl.style.top = `${layout.buttonTop}px`;
+        anchorEl.style.right = `${layout.buttonRight}px`;
       }
 
       if (rotateGuide) {
@@ -404,15 +415,18 @@
       hideNotice();
       const inFullscreen = !!getFullscreenElement(doc);
       if (inFullscreen) {
-        exitDocFullscreen(doc)
-          .then(() => schedule(true))
+        return exitDocFullscreen(doc)
+          .then(() => {
+            schedule(true);
+            return true;
+          })
           .catch(() => {
             showNotice(
               '全画面の解除に失敗しました',
               'ブラウザーの「Esc」キーまたは戻る操作で全画面を解除できます。'
             );
+            return false;
           });
-        return;
       }
 
       if (!isFullscreenSupported(doc)) {
@@ -428,11 +442,14 @@
             'お使いのブラウザーまたは表示環境では全画面APIを利用できません。通常表示のまま快適にお遊びいただけます。'
           );
         }
-        return;
+        return Promise.resolve(false);
       }
 
-      requestDocFullscreen(doc)
-        .then(() => schedule(true))
+      return requestDocFullscreen(doc)
+        .then(() => {
+          schedule(true);
+          return true;
+        })
         .catch(() => {
           if (isIOSDevice(win)) {
             showNotice(
@@ -446,8 +463,15 @@
               'ブラウザーの設定や埋め込み制限により全画面を開始できませんでした。通常表示のままプレイを続けられます。'
             );
           }
+          return false;
         });
     }
+
+    // Synchronous bridge for the same-origin in-game settings modal so user gesture activation is preserved
+    win.__ANGEL_FULLSCREEN__ = {
+      toggle: toggleFullscreen,
+      getState
+    };
 
     if (fsBtn) {
       fsBtn.addEventListener('click', toggleFullscreen);
@@ -496,7 +520,6 @@
     }
 
     paint();
-    // Re-measure once fonts/button width settle
     win.setTimeout(paint, 60);
   }
 

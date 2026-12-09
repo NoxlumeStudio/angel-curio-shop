@@ -1306,7 +1306,7 @@ html[data-whole-canvas-phone] .guide-nav-btn{min-height:56px;padding:11px 22px;f
 .image-shelf .bulk-display-notice{max-width:410px}
 .audio-shelf-btn{pointer-events:auto;margin-left:auto;flex:none;height:40px;padding:0 13px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:2px solid #b59254;border-radius:4px;background:linear-gradient(180deg,#1e382d,#0d2018);box-shadow:inset 0 0 0 1px #f7da9624,0 2px 8px #000a;color:#f4dca7;font:600 18px 'Noto Serif JP',serif;white-space:nowrap;cursor:pointer;transition:filter .15s,border-color .15s}
 .audio-shelf-btn:hover,.audio-shelf-btn:focus-visible{filter:brightness(1.15);border-color:#f6d488}
-.audio-shelf-btn:before{content:'♫';font-size:16px;color:#e4be73}
+.audio-shelf-btn:before{content:'⚙';font-size:16px;color:#e4be73}
 .shelf-actions .audio-shelf-btn + .guide-shelf-btn{margin-left:0}
 #modal .modal.audio-settings-modal{width:min(480px,calc(100vw - 32px))}
 .audio-setting-group{margin:12px 0;padding:12px 14px;border:1px solid #6b6147;border-radius:6px;background:rgba(14,29,22,.85);display:grid;gap:8px}
@@ -1314,5 +1314,12 @@ html[data-whole-canvas-phone] .guide-nav-btn{min-height:56px;padding:11px 22px;f
 .audio-setting-row strong{color:#f6dfad;font-size:1.05rem}
 .audio-setting-group label{font-size:.94rem;color:#e7d7b2}
 .audio-setting-group input[type="range"]{width:100%;accent-color:#cda85d;cursor:pointer}
+.modal-fs-btn{display:inline-flex;align-items:center;gap:7px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-weight:700;letter-spacing:.06em;border:1.5px solid #ddb86c;background:linear-gradient(180deg,#234836,#10251c);color:#fff2cc;padding:7px 13px}
+.modal-fs-btn[data-fullscreen="true"]{background:linear-gradient(180deg,#523e1d,#291f0f);border-color:#f0cc7c}
+.modal-fs-btn svg{width:16px;height:16px;flex:none;stroke:#ffe29a;fill:none;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.modal-fs-btn .modal-fs-expand{display:block}
+.modal-fs-btn .modal-fs-exit{display:none}
+.modal-fs-btn[data-fullscreen="true"] .modal-fs-expand{display:none}
+.modal-fs-btn[data-fullscreen="true"] .modal-fs-exit{display:block}
 
 
