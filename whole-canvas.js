@@ -1,6 +1,6 @@
-/* Unified 1920x1080 viewport scaler, Fullscreen API controller, and portrait guide.
-   Preserves exact 16:9 aspect ratio (100% full-size during gameplay), pointer coordinates,
-   and game/save state. */
+/* Unified 1920x1080 viewport scaler, Fullscreen API controller, Smartphone PWA screen control,
+   and portrait guide. Preserves exact 16:9 aspect ratio (100% full-size during gameplay),
+   pointer coordinates, and game/save state. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -10,6 +10,47 @@
 
   function clampPositive(n, fallback) {
     return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  function isStandaloneMode(win) {
+    try {
+      if (win.navigator?.standalone === true) return true;
+      if (win.matchMedia?.('(display-mode: fullscreen)').matches) return true;
+      if (win.matchMedia?.('(display-mode: standalone)').matches) return true;
+    } catch {}
+    return false;
+  }
+
+  function isIOSDevice(win) {
+    const ua = String(win.navigator?.userAgent || '');
+    const platform = String(win.navigator?.platform || '');
+    const maxTouch = Number(win.navigator?.maxTouchPoints) || 0;
+    return /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
+  }
+
+  function isSmartphoneDevice(win) {
+    const ua = String(win.navigator?.userAgent || '');
+    const platform = String(win.navigator?.platform || '');
+    const maxTouch = Number(win.navigator?.maxTouchPoints) || 0;
+    const isIPad = /iPad/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
+    if (isIPad) return false;
+    if (/iPhone|iPod|Windows Phone|IEMobile/i.test(ua)) return true;
+    if (/Android/i.test(ua) && /Mobile/i.test(ua)) return true;
+    const coarse = !!win.matchMedia?.('(pointer: coarse)').matches;
+    const sw = clampPositive(win.screen?.width || win.innerWidth, design.width);
+    const sh = clampPositive(win.screen?.height || win.innerHeight, design.height);
+    const shortEdge = Math.min(sw, sh);
+    const longEdge = Math.max(sw, sh);
+    return coarse && shortEdge <= 540 && longEdge <= 1024;
+  }
+
+  function shouldShowFullscreenButton(info) {
+    // Requirement 4:
+    // - Smartphone PWA: hide Fullscreen toggle button & collapse its space cleanly.
+    // - PC Browser, PC PWA, Smartphone Browser: preserve Fullscreen toggle on Title screen.
+    if (info.screen !== 'title') return false;
+    if (info.isSmartphone && info.standalone) return false;
+    return true;
   }
 
   function computeLayout(opts) {
@@ -22,8 +63,8 @@
       left: Math.max(0, Number(opts.safe?.left) || 0)
     };
     const screen = opts.screen || 'title';
-    // Outer Fullscreen button is shown on the Title screen only; during gameplay/novel
-    // the game stage gets 100% of the viewport with zero top lane or floating overlay.
+    // Outer Fullscreen button is shown on the Title screen only (and hidden on Smartphone PWA);
+    // during gameplay/novel or Smartphone PWA, the game stage gets 100% of the viewport with zero lane.
     const showButton = screen === 'title' && opts.showButton !== false;
     const btnWidth = clampPositive(opts.buttonWidth, 184);
     const btnHeight = clampPositive(opts.buttonHeight, 44);
@@ -95,6 +136,17 @@
       buttonRight = Math.max(safe.right + 14, stageRightInset + Math.round(Math.min(22, Math.max(12, width * 0.012))));
     }
 
+    const installTop =
+      buttonPlacement === 'none'
+        ? Math.max(safe.top + 14, top + Math.round(Math.min(32, Math.max(16, height * 0.028))))
+        : buttonTop;
+    const installLeft = Math.max(
+      safe.left + 12,
+      buttonPlacement === 'dedicated-lane' || buttonPlacement === 'right-pillarbox'
+        ? safe.left + 12
+        : left + Math.round(Math.min(22, Math.max(12, width * 0.012)))
+    );
+
     return {
       scale,
       width,
@@ -108,6 +160,8 @@
       buttonPlacement,
       buttonTop,
       buttonRight,
+      installTop,
+      installLeft,
       safe
     };
   }
@@ -120,7 +174,7 @@
       clampPositive(info.screenWidth, w),
       clampPositive(info.screenHeight, h)
     );
-    return (!!info.coarse || w <= 540) && screenMin <= 1024;
+    return (!!info.isSmartphone || !!info.coarse || w <= 540) && screenMin <= 1024;
   }
 
   function getFullscreenElement(doc) {
@@ -148,22 +202,6 @@
     if (typeof doc.mozFullScreenEnabled === 'boolean') return doc.mozFullScreenEnabled;
     if (typeof doc.msFullscreenEnabled === 'boolean') return doc.msFullscreenEnabled;
     return true;
-  }
-
-  function isStandaloneMode(win) {
-    try {
-      if (win.navigator?.standalone === true) return true;
-      if (win.matchMedia?.('(display-mode: fullscreen)').matches) return true;
-      if (win.matchMedia?.('(display-mode: standalone)').matches) return true;
-    } catch {}
-    return false;
-  }
-
-  function isIOSDevice(win) {
-    const ua = String(win.navigator?.userAgent || '');
-    const platform = String(win.navigator?.platform || '');
-    const maxTouch = Number(win.navigator?.maxTouchPoints) || 0;
-    return /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
   }
 
   function requestDocFullscreen(doc) {
@@ -202,6 +240,16 @@
     }
   }
 
+  function tryLockLandscapeSafe(win) {
+    try {
+      const orientation = win.screen?.orientation;
+      if (orientation && typeof orientation.lock === 'function') {
+        const res = orientation.lock('landscape');
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      }
+    } catch {}
+  }
+
   function readSafeInsets(win, probe) {
     if (!probe || typeof win.getComputedStyle !== 'function') {
       return { top: 0, right: 0, bottom: 0, left: 0 };
@@ -227,7 +275,10 @@
     const fsIconExpand = doc.getElementById('fs-icon-expand');
     const fsIconExit = doc.getElementById('fs-icon-exit');
     const fsLabel = doc.getElementById('fs-btn-label');
+    const installBtn = doc.getElementById('pwa-install-btn');
     const rotateGuide = doc.getElementById('rotate-guide');
+    const rotateTitle = doc.getElementById('rotate-title');
+    const rotateBody = doc.getElementById('rotate-body');
     const rotateDismissBtn = doc.getElementById('rotate-dismiss-btn');
     const fsNotice = doc.getElementById('fs-notice');
     const fsNoticeTitle = doc.getElementById('fs-notice-title');
@@ -269,19 +320,27 @@
     }
 
     function getState() {
+      const standalone = isStandaloneMode(win);
+      const isSmartphone = isSmartphoneDevice(win);
       return {
         active: !!getFullscreenElement(doc),
         supported: isFullscreenSupported(doc),
-        standalone: isStandaloneMode(win),
-        isIOS: isIOSDevice(win)
+        standalone,
+        isIOS: isIOSDevice(win),
+        isSmartphone,
+        isSmartphonePWA: standalone && isSmartphone
       };
     }
 
     function syncFullscreenButton() {
       if (!fsBtn) return;
       const st = getState();
-      // Show the outer button only on the Title screen (and hide if already in standalone without API)
-      const shouldShow = currentScreen === 'title' && !(st.standalone && !st.supported);
+      const shouldShow = shouldShowFullscreenButton({
+        screen: currentScreen,
+        standalone: st.standalone,
+        isSmartphone: st.isSmartphone,
+        supported: st.supported
+      });
 
       if (fsWrap) {
         fsWrap.hidden = !shouldShow;
@@ -307,6 +366,9 @@
         else fsIconExit.setAttribute('hidden', '');
       }
       if (fsLabel) fsLabel.textContent = st.active ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+
+      doc.documentElement.dataset.pwaMode = st.standalone ? 'standalone' : 'browser';
+      doc.documentElement.dataset.device = st.isSmartphone ? 'smartphone' : 'desktop';
     }
 
     function measureViewport() {
@@ -324,6 +386,7 @@
 
     function paint() {
       syncFullscreenButton();
+      const st = getState();
       const vp = measureViewport();
       const safe = readSafeInsets(win, probe);
       const showButton = !!(fsBtn && !fsBtn.hidden);
@@ -366,15 +429,36 @@
         anchorEl.style.right = `${layout.buttonRight}px`;
       }
 
+      if (installBtn && !installBtn.hidden) {
+        installBtn.classList.toggle('compact-lane', layout.compactLane);
+        installBtn.style.top = `${layout.installTop}px`;
+        installBtn.style.left = `${layout.installLeft}px`;
+      }
+
       if (rotateGuide) {
         const coarse = !!win.matchMedia?.('(pointer: coarse)').matches;
         const suggest = shouldSuggestLandscape({
           width: vp.width,
           height: vp.height,
           coarse,
+          isSmartphone: st.isSmartphone,
           screenWidth: win.screen?.width || vp.width,
           screenHeight: win.screen?.height || vp.height
         });
+        if (!suggest) {
+          // Reset dismissal once rotated back to landscape so future portrait rotation guides cleanly
+          rotateDismissed = false;
+        }
+        if (rotateTitle && rotateBody) {
+          if (st.isSmartphonePWA) {
+            rotateTitle.textContent = '端末を横向きにしてください';
+            rotateBody.textContent = 'アプリ版では横画面・全画面でのプレイが標準です。端末の画面回転ロックがオンの場合は解除して横向きにしてください。';
+          } else {
+            rotateTitle.textContent = '横画面でのプレイをおすすめします';
+            rotateBody.textContent = '端末を横向きに回転すると、ゲーム画面全体を大きく見やすく表示できます。';
+          }
+        }
+        rotateGuide.dataset.pwa = st.isSmartphonePWA ? 'true' : 'false';
         rotateGuide.hidden = !suggest || rotateDismissed;
       }
 
@@ -388,7 +472,8 @@
         frame.contentWindow?.postMessage(
           {
             type: 'unified-viewport-sync',
-            fullscreen: !!getFullscreenElement(doc)
+            fullscreen: !!getFullscreenElement(doc),
+            state: getState()
           },
           win.location.origin
         );
@@ -447,6 +532,7 @@
 
       return requestDocFullscreen(doc)
         .then(() => {
+          if (isSmartphoneDevice(win)) tryLockLandscapeSafe(win);
           schedule(true);
           return true;
         })
@@ -497,6 +583,7 @@
         const next = d.screen === 'title' || d.screen === 'novel' ? d.screen : 'gameplay';
         if (next !== currentScreen) {
           currentScreen = next;
+          win.__ANGEL_PWA__?.setScreen(currentScreen);
           schedule(false);
         }
       }
@@ -507,6 +594,7 @@
 
     win.addEventListener('resize', onResize, { passive: true });
     win.addEventListener('orientationchange', onTransition, { passive: true });
+    win.addEventListener('pwa-ui-changed', onResize, { passive: true });
     win.visualViewport?.addEventListener('resize', onResize, { passive: true });
     win.visualViewport?.addEventListener('scroll', onResize, { passive: true });
 
@@ -519,6 +607,17 @@
       doc.addEventListener(evt, onTransition);
     }
 
+    // Watch display-mode changes (e.g. installing PWA while page is open)
+    try {
+      const mql = win.matchMedia('(display-mode: standalone)');
+      mql?.addEventListener?.('change', onTransition);
+    } catch {}
+
+    // Attempt safe landscape lock on Smartphone PWA launch
+    if (getState().isSmartphonePWA) {
+      tryLockLandscapeSafe(win);
+    }
+
     paint();
     win.setTimeout(paint, 60);
   }
@@ -527,9 +626,11 @@
     design,
     computeLayout,
     shouldSuggestLandscape,
+    shouldShowFullscreenButton,
     isFullscreenSupported,
     isStandaloneMode,
     isIOSDevice,
+    isSmartphoneDevice,
     mount
   };
 });

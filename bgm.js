@@ -21,7 +21,7 @@ const BGM = (() => {
     if (typeof saved?.enabled === 'boolean') settings.enabled=saved.enabled;
     if (Number.isFinite(saved?.volume)) settings.volume=Math.max(0,Math.min(100,saved.volume));
   } catch {}
-  let audio=null, current=null, fade=null, blocked=false, runToken=0;
+  let audio=null, current=null, fade=null, blocked=false, pausedByBackground=false, runToken=0;
   const level=(key=current)=>{
     if(!settings.enabled || settings.volume<=0)return 0;
     const norm=Math.max(0,Math.min(1,settings.volume/100));
@@ -48,6 +48,7 @@ const BGM = (() => {
   function play(key,opts={}){
     if(!FILES[key])return;
     const restart=!!opts.restart;
+    pausedByBackground=false;
     if(current===key&&audio){
       if(restart){audio.currentTime=0;const token=++runToken;tryPlay(audio,token);}
       else if(blocked)tryPlay(audio,runToken);
@@ -64,15 +65,55 @@ const BGM = (() => {
     }catch{audio=null;}
   }
   function stop(duration=0){
-    const old=audio;current=null;blocked=false;++runToken;
+    const old=audio;current=null;blocked=false;pausedByBackground=false;++runToken;
     if(!old)return;
     cancelFade();
     if(duration>0)fadeTo(0,duration,()=>{old.pause();if(audio===old)audio=null;});
     else{old.pause();audio=null;}
   }
+  function handleBackground(){
+    if(!audio)return;
+    cancelFade();
+    if(!audio.paused){
+      pausedByBackground=true;
+      try{audio.pause();}catch{}
+    }
+  }
+  function handleForeground(){
+    if(!pausedByBackground||!audio||!current)return;
+    pausedByBackground=false;
+    if(settings.enabled&&level()>0){
+      audio.volume=level();
+      tryPlay(audio,runToken);
+    }
+  }
+  if(typeof document!=='undefined'){
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='hidden')handleBackground();
+      else handleForeground();
+    });
+  }
+  if(typeof window!=='undefined'){
+    window.addEventListener('pagehide',handleBackground);
+    window.addEventListener('pageshow',handleForeground);
+  }
   function saveSettings(){try{localStorage.setItem(SETTING_KEY,JSON.stringify(settings));}catch{}}
-  function setEnabled(enabled){settings.enabled=!!enabled;saveSettings();if(audio){cancelFade();if(settings.enabled&&level()>0){tryPlay(audio,runToken);fadeTo(level(),180);}else{audio.pause();audio.volume=0;}}}
-  function setVolume(value){settings.volume=Math.max(0,Math.min(100,Number(value)||0));saveSettings();if(audio){cancelFade();const target=level();audio.volume=target;if(target<=0){audio.pause();}else if(settings.enabled&&(blocked||audio.paused)){tryPlay(audio,runToken);}}}
-  function retry(){if(blocked&&audio)tryPlay(audio,runToken);}
-  return {play,stop,retry,setEnabled,setVolume,getSettings:()=>({...settings}),getCurrent:()=>current,getGain:()=>level()};
+  function setEnabled(enabled){settings.enabled=!!enabled;pausedByBackground=false;saveSettings();if(audio){cancelFade();if(settings.enabled&&level()>0){tryPlay(audio,runToken);fadeTo(level(),180);}else{audio.pause();audio.volume=0;}}}
+  function setVolume(value){settings.volume=Math.max(0,Math.min(100,Number(value)||0));saveSettings();if(audio){cancelFade();const target=level();audio.volume=target;if(target<=0){audio.pause();}else if(settings.enabled&&(blocked||audio.paused)&&!pausedByBackground){tryPlay(audio,runToken);}}}
+  function retry(){if((blocked||pausedByBackground)&&audio){pausedByBackground=false;tryPlay(audio,runToken);}}
+  function reloadSettings(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(SETTING_KEY));
+      if(typeof saved?.enabled==='boolean')settings.enabled=saved.enabled;
+      if(Number.isFinite(saved?.volume))settings.volume=Math.max(0,Math.min(100,saved.volume));
+      if(audio){
+        cancelFade();
+        const target=level();
+        audio.volume=target;
+        if(target<=0||!settings.enabled)audio.pause();
+        else if(!pausedByBackground)tryPlay(audio,runToken);
+      }
+    }catch{}
+  }
+  return {play,stop,retry,setEnabled,setVolume,reloadSettings,handleBackground,handleForeground,getSettings:()=>({...settings}),getCurrent:()=>current,getGain:()=>level()};
 })();

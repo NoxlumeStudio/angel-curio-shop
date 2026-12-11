@@ -1321,5 +1321,11 @@ html[data-whole-canvas-phone] .guide-nav-btn{min-height:56px;padding:11px 22px;f
 .modal-fs-btn .modal-fs-exit{display:none}
 .modal-fs-btn[data-fullscreen="true"] .modal-fs-expand{display:none}
 .modal-fs-btn[data-fullscreen="true"] .modal-fs-exit{display:block}
-
-
+.save-backup-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.save-backup-status{margin:4px 0 0;font-size:.82rem;line-height:1.5;color:#e7cf96}
+.save-backup-status.is-error{color:#f0a89b}
+.title-save-box{margin:12px auto 4px;padding:10px 12px;border:1px solid rgba(205,168,93,.38);border-radius:6px;background:rgba(10,22,16,.72);display:grid;gap:8px}
+.title-save-box strong{color:#f3d796;font-size:1rem}
+.title-save-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.title-save-actions .title-panel-action{margin:0;width:auto;padding:8px 14px;font-size:.9rem}
+.modal,.modal .report,.history,.codex-detail-description,.shelf-choice-list{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}

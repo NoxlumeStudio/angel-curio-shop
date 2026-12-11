@@ -555,11 +555,39 @@ const SE = (() => {
     return { volume: settings.volume, muted: isMuted() };
   }
 
+  function reloadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTING_KEY));
+      if (Number.isFinite(saved?.volume)) settings.volume = Math.max(0, Math.min(100, saved.volume));
+      if (master && ctx) master.gain.setValueAtTime(getLevel(), ctx.currentTime);
+    } catch {}
+  }
+
+  function handleBackground() {
+    if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+      try { ctx.suspend().catch?.(() => {}); } catch {}
+    }
+  }
+
+  function handleForeground() {
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try { ctx.resume().catch?.(() => {}); } catch {}
+    }
+  }
+
   if (typeof document !== 'undefined') {
     const onGesture = () => unlock();
     document.addEventListener('pointerdown', onGesture, { passive: true, capture: true });
     document.addEventListener('keydown', onGesture, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') handleBackground();
+      else handleForeground();
+    });
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', handleBackground);
+    window.addEventListener('pageshow', handleForeground);
   }
 
-  return { play, unlock, setVolume, setMuted, getSettings, has: name => !!RECIPES[name] };
+  return { play, unlock, setVolume, setMuted, reloadSettings, handleBackground, handleForeground, getSettings, has: name => !!RECIPES[name] };
 })();

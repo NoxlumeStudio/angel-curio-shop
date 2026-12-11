@@ -4,12 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080d0b">
+  <meta name="description" content="秋の90日間で骨董店を育てる経営シミュレーション『天使の珍品商』">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="天使の珍品商">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="assets/lisette_portrait.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="./assets/icons/icon-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon-180.png">
   <title>天使の珍品商</title>
   <style>
     :root {
@@ -24,7 +27,9 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
+      overscroll-behavior: none;
       background:
         radial-gradient(ellipse at 50% 42%, #172820 0%, #0b1410 56%, #060a08 100%);
       color: #f3e2bc;
@@ -32,6 +37,8 @@
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
       touch-action: manipulation;
+      -webkit-touch-callout: none;
+      user-select: none;
     }
     #safe-probe {
       position: fixed;
@@ -95,6 +102,68 @@
       pointer-events: none;
     }
     #fs-control-wrap[hidden] { display: none !important; }
+
+    /* Harmonious gothic PWA Install button positioned symmetrically at Title top-left */
+    #pwa-install-btn {
+      position: fixed;
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 44px;
+      padding: 9px 15px;
+      border: 1.5px solid rgba(214, 177, 104, 0.85);
+      border-radius: 6px;
+      background: linear-gradient(180deg, rgba(20, 44, 33, 0.94) 0%, rgba(10, 23, 17, 0.96) 100%);
+      color: #f7e6bf;
+      font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', system-ui, sans-serif;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 238, 192, 0.28),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+        0 6px 18px rgba(0, 0, 0, 0.68);
+      transition: filter 0.15s ease, transform 0.12s ease, border-color 0.2s ease;
+    }
+    #pwa-install-btn[hidden] { display: none !important; }
+    #pwa-install-btn:hover {
+      filter: brightness(1.14);
+      border-color: #f6d58b;
+    }
+    #pwa-install-btn:active {
+      transform: scale(0.97);
+    }
+    #pwa-install-btn:focus-visible {
+      outline: 3px solid #ffe49c;
+      outline-offset: 2px;
+    }
+    #pwa-install-btn svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      stroke: #f5d48a;
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #pwa-install-btn.compact-lane {
+      min-height: 36px;
+      padding: 6px 11px;
+      font-size: 12.5px;
+      gap: 6px;
+    }
+    #pwa-install-btn.compact-lane svg {
+      width: 15px;
+      height: 15px;
+    }
 
     #fs-recommend-hint {
       display: inline-flex;
@@ -225,43 +294,48 @@
       width: 16px;
       height: 16px;
     }
-    @media (max-width: 600px), (max-height: 440px) {
+    @media (max-width: 680px), (max-height: 440px) {
       #fs-toggle-btn {
-        min-height: 44px;
-        padding: 9px 14px;
-        font-size: 13px;
+        min-height: 40px;
+        padding: 8px 12px;
+        font-size: 12.5px;
       }
       #fs-recommend-hint {
-        font-size: 11.5px;
-        padding: 5px 8px;
+        display: none;
       }
-      #fs-toggle-btn.compact-lane {
-        min-height: 34px;
-        padding: 5px 11px;
+      #pwa-install-btn {
+        min-height: 40px;
+        padding: 8px 11px;
         font-size: 12px;
+      }
+      #fs-toggle-btn.compact-lane,
+      #pwa-install-btn.compact-lane {
+        min-height: 34px;
+        padding: 5px 10px;
+        font-size: 11.5px;
       }
     }
 
-    /* Portrait orientation recommendation overlay (non-blocking & dismissible) */
+    /* Portrait orientation overlay */
     #rotate-guide {
       position: fixed;
       inset: 0;
-      z-index: 25;
+      z-index: 50;
       display: flex;
       align-items: center;
       justify-content: center;
       padding:
-        calc(max(16px, var(--safe-top)) + 56px)
+        max(16px, var(--safe-top))
         max(16px, var(--safe-right))
         max(16px, var(--safe-bottom))
         max(16px, var(--safe-left));
-      background: rgba(5, 10, 8, 0.84);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
+      background: rgba(5, 10, 8, 0.88);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
     }
     #rotate-guide[hidden] { display: none !important; }
     .rotate-card {
-      width: min(360px, 100%);
+      width: min(370px, 100%);
       padding: 24px 22px 20px;
       text-align: center;
       border: 2px solid #c9a259;
@@ -315,24 +389,29 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-height: 44px;
-      padding: 10px 18px;
+      min-height: 42px;
+      padding: 9px 16px;
       border: 1px solid #d4ae64;
       border-radius: 6px;
       background: linear-gradient(180deg, #274837, #13281e);
       color: #fff0c8;
       font-family: inherit;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 700;
       cursor: pointer;
+    }
+    .shell-btn.primary {
+      background: linear-gradient(180deg, #c6a15c, #8e6c34);
+      color: #101712;
+      border-color: #f3d48c;
     }
     .shell-btn:hover { filter: brightness(1.14); }
     .shell-btn:focus-visible { outline: 2px solid #ffe49c; outline-offset: 2px; }
 
-    /* Non-blocking fullscreen fallback toast & iPhone Home Screen guide */
+    /* Non-blocking fullscreen fallback toast */
     #fs-notice {
       position: fixed;
-      z-index: 45;
+      z-index: 55;
       right: max(12px, var(--safe-right));
       bottom: max(14px, var(--safe-bottom));
       left: max(12px, var(--safe-left));
@@ -364,6 +443,139 @@
       display: flex;
       justify-content: flex-end;
     }
+
+    /* Install instructions modal (iOS Safari / unsupported browsers) */
+    #pwa-install-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding:
+        max(16px, var(--safe-top))
+        max(16px, var(--safe-right))
+        max(16px, var(--safe-bottom))
+        max(16px, var(--safe-left));
+      background: rgba(4, 9, 7, 0.82);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    #pwa-install-modal[hidden] { display: none !important; }
+    .pwa-modal-card {
+      width: min(460px, 100%);
+      max-height: 88dvh;
+      overflow-y: auto;
+      padding: 22px 22px 18px;
+      border: 2px solid #cfa75c;
+      border-radius: 10px;
+      background: linear-gradient(150deg, #1b3126 0%, #0d1a14 100%);
+      box-shadow: 0 22px 64px rgba(0, 0, 0, 0.84), inset 0 0 0 1px rgba(246, 214, 140, 0.2);
+      color: #f3e4c2;
+      user-select: text;
+    }
+    .pwa-modal-card h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      color: #ffe6ab;
+      line-height: 1.45;
+    }
+    .pwa-modal-card ol {
+      margin: 0 0 14px;
+      padding-left: 20px;
+      font-size: 13.5px;
+      line-height: 1.75;
+      color: #efe3c8;
+    }
+    .pwa-modal-card ol li + li {
+      margin-top: 6px;
+    }
+    .pwa-modal-note {
+      margin: 0 0 16px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(207, 167, 92, 0.35);
+      background: rgba(8, 18, 14, 0.72);
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: #d6c8a6;
+    }
+    .pwa-modal-actions {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    /* Non-blocking Safe Auto-Update banner (Title screen only) */
+    #pwa-update-banner {
+      position: fixed;
+      z-index: 48;
+      left: max(12px, var(--safe-left));
+      right: max(12px, var(--safe-right));
+      bottom: max(14px, var(--safe-bottom));
+      margin: 0 auto;
+      max-width: 520px;
+      padding: 12px 15px;
+      border: 2px solid #ddb86c;
+      border-radius: 8px;
+      background: linear-gradient(150deg, rgba(22, 46, 35, 0.97), rgba(10, 22, 16, 0.98));
+      box-shadow: 0 14px 42px rgba(0, 0, 0, 0.78), 0 0 18px rgba(218, 178, 96, 0.25);
+      color: #f6e7c4;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #pwa-update-banner[hidden] { display: none !important; }
+    .pwa-update-copy {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+    .pwa-update-copy strong {
+      display: block;
+      font-size: 14px;
+      color: #ffe7ad;
+      margin-bottom: 2px;
+    }
+    .pwa-update-copy span {
+      display: block;
+      font-size: 12px;
+      color: #d8caa9;
+      line-height: 1.5;
+    }
+    .pwa-update-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+    .pwa-update-actions .shell-btn {
+      min-height: 36px;
+      padding: 6px 13px;
+      font-size: 12.5px;
+    }
+
+    /* Subtle Offline / Cache-Readiness indicator */
+    #pwa-status-badge {
+      position: fixed;
+      z-index: 38;
+      left: max(12px, var(--safe-left));
+      bottom: max(10px, var(--safe-bottom));
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid rgba(206, 169, 98, 0.45);
+      background: rgba(9, 20, 15, 0.88);
+      color: #e9d7ae;
+      font-size: 11.5px;
+      line-height: 1.3;
+      pointer-events: none;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    }
+    #pwa-status-badge[hidden] { display: none !important; }
+    #pwa-status-badge[data-state="offline"] {
+      border-color: rgba(232, 184, 112, 0.72);
+      color: #ffe3a8;
+    }
   </style>
 </head>
 <body>
@@ -381,6 +593,20 @@
   </main>
 
   <div id="fs-lane" hidden aria-hidden="true"></div>
+
+  <button
+    id="pwa-install-btn"
+    type="button"
+    aria-label="アプリとしてインストール"
+    hidden
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3v12"></path>
+      <polyline points="7 10 12 15 17 10"></polyline>
+      <path d="M5 19h14"></path>
+    </svg>
+    <span>アプリとしてインストール</span>
+  </button>
 
   <div id="fs-control-wrap" data-fullscreen="false">
     <span id="fs-recommend-hint">全画面プレイ推奨</span>
@@ -416,10 +642,34 @@
         </svg>
       </div>
       <h2 id="rotate-title">横画面でのプレイをおすすめします</h2>
-      <p>端末を横向きに回転すると、ゲーム画面全体を大きく見やすく表示できます。</p>
+      <p id="rotate-body">端末を横向きに回転すると、ゲーム画面全体を大きく見やすく表示できます。</p>
       <button id="rotate-dismiss-btn" class="shell-btn" type="button">このまま縦画面で続ける</button>
     </div>
   </div>
+
+  <div id="pwa-install-modal" role="dialog" aria-modal="true" aria-labelledby="pwa-install-title" hidden>
+    <div class="pwa-modal-card">
+      <h2 id="pwa-install-title">アプリとしてインストール</h2>
+      <ol id="pwa-install-steps"></ol>
+      <p id="pwa-install-note" class="pwa-modal-note"></p>
+      <div class="pwa-modal-actions">
+        <button id="pwa-install-close" class="shell-btn" type="button">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <aside id="pwa-update-banner" role="status" aria-live="polite" hidden>
+    <div class="pwa-update-copy">
+      <strong>新しいバージョンが利用可能です</strong>
+      <span>セーブデータを保持したまま最新版へ更新できます。</span>
+    </div>
+    <div class="pwa-update-actions">
+      <button id="pwa-update-later" class="shell-btn" type="button">あとで</button>
+      <button id="pwa-update-apply" class="shell-btn primary" type="button">今すぐ更新</button>
+    </div>
+  </aside>
+
+  <div id="pwa-status-badge" role="status" aria-live="polite" hidden></div>
 
   <aside id="fs-notice" role="status" aria-live="polite" hidden>
     <strong id="fs-notice-title"></strong>
@@ -429,6 +679,7 @@
     </div>
   </aside>
 
-  <script src="whole-canvas.js?v=5"></script>
+  <script src="./pwa-manager.js"></script>
+  <script src="./whole-canvas.js"></script>
 </body>
 </html>

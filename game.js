@@ -368,13 +368,17 @@ function imageShopView(){const warning=inventoryWarning(),warningVisible=warning
 function showReportModal(){if(state.phase!=='closed'||!state.report)return;closeModal();$('#modal').innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="report-title"><button class="btn small close" data-act="close">閉じる ×</button><div class="overline">DAILY SALES REPORT</div>${reportHtml().replace('<h3>','<h2 id="report-title">').replace('</h3>','</h2>')}</div>`;$('#modal').classList.remove('hidden');$('#modal .close').focus();playSE('page');if(typeof GUIDE!=='undefined')GUIDE.sync();}
 function showDemandDetails(){closeModal();$('#modal').innerHTML=`<div class="modal demand-details-modal" role="dialog" aria-modal="true" aria-label="ブーム対象商品の在庫と仕入れ状況"><button class="btn small close" data-act="close">閉じる ×</button><h2>市場の噂・詳細</h2>${demandDetailsHtml()}</div>`;$('#modal').classList.remove('hidden');playSE('modalOpen');if(typeof GUIDE!=='undefined')GUIDE.sync();}
 function getFullscreenBridge(){try{if(window.parent&&window.parent!==window&&window.parent.__ANGEL_FULLSCREEN__)return window.parent.__ANGEL_FULLSCREEN__;}catch{}return null;}
+function getPwaBridge(){try{if(window.parent&&window.parent!==window&&window.parent.__ANGEL_PWA__)return window.parent.__ANGEL_PWA__;}catch{}return null;}
 function getGameFullscreenState(){
   const bridge=getFullscreenBridge();
   if(bridge)return bridge.getState();
   const active=!!(document.fullscreenElement||document.webkitFullscreenElement||document.mozFullScreenElement||document.msFullscreenElement);
   const el=document.documentElement;
   const supported=!!(el&&(el.requestFullscreen||el.webkitRequestFullscreen||el.mozRequestFullScreen||el.msRequestFullscreen))&&document.fullscreenEnabled!==false;
-  return {active,supported,standalone:!!window.navigator?.standalone,isIOS:/iPhone|iPad|iPod/i.test(navigator.userAgent||'')};
+  const standalone=!!(window.navigator?.standalone||window.matchMedia?.('(display-mode: standalone)').matches||window.matchMedia?.('(display-mode: fullscreen)').matches);
+  const isIOS=/iPhone|iPod/i.test(navigator.userAgent||'');
+  const isSmartphone=isIOS||(/Android/i.test(navigator.userAgent||'')&&/Mobile/i.test(navigator.userAgent||''));
+  return {active,supported,standalone,isIOS,isSmartphone,isSmartphonePWA:standalone&&isSmartphone};
 }
 function toggleGameFullscreen(){
   const bridge=getFullscreenBridge();
@@ -388,6 +392,128 @@ function toggleGameFullscreen(){
     try{Promise.resolve(req?.call(el)).catch(()=>{});}catch{}
   }
 }
+const SAVE_BACKUP_FORMAT='angel-curio-shop-save-backup-v1';
+const SAVE_BACKUP_KEYS=[KEY,LEGACY_KEY,'angel-curio-shop-bgm-settings-v1','angel-curio-shop-se-settings-v1','angel-curio-shop-guide-seen-v2'];
+let saveBackupMessage='',saveBackupError=false;
+function buildSaveBackupPayload(){
+  const keys={};
+  for(const k of SAVE_BACKUP_KEYS){
+    try{
+      const raw=localStorage.getItem(k);
+      if(raw!==null)keys[k]=raw;
+    }catch{}
+  }
+  return {format:SAVE_BACKUP_FORMAT,appId:'angel-curio-shop',exportedAt:new Date().toISOString(),keys};
+}
+function parseAndValidateSaveBackup(jsonText){
+  let parsed;
+  try{parsed=JSON.parse(String(jsonText||''));}catch{return {ok:false,error:'JSONの形式が正しくありません。既存のセーブデータは変更していません。'};}
+  if(!parsed||typeof parsed!=='object'||parsed.format!==SAVE_BACKUP_FORMAT||!parsed.keys||typeof parsed.keys!=='object'){
+    return {ok:false,error:'『天使の珍品商』のセーブバックアップファイルではありません。既存データは保護されています。'};
+  }
+  const validated={};
+  for(const k of SAVE_BACKUP_KEYS){
+    if(!(k in parsed.keys))continue;
+    const raw=parsed.keys[k];
+    if(typeof raw!=='string')return {ok:false,error:`保存項目（${k}）の形式が不正です。既存データは変更していません。`};
+    if(k===KEY){
+      let mainSave;
+      try{mainSave=JSON.parse(raw);}catch{return {ok:false,error:'90日版セーブデータが破損しているため読み込みを中止しました。'};}
+      if(!mainSave||typeof mainSave!=='object'||!Array.isArray(mainSave.inventory)||!mainSave.market||typeof mainSave.market!=='object'){
+        return {ok:false,error:'90日版セーブデータに必要な項目が不足しているため読み込みを中止しました。'};
+      }
+    }
+    validated[k]=raw;
+  }
+  if(Object.keys(validated).length===0){
+    return {ok:false,error:'バックアップ内に復元可能なデータが含まれていませんでした。'};
+  }
+  return {ok:true,keys:validated};
+}
+function exportSaveBackup(){
+  try{
+    if(hasStoredGame)save();
+    const payload=buildSaveBackupPayload();
+    const text=JSON.stringify(payload,null,2);
+    const blob=new Blob([text],{type:'application/json;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const now=new Date();
+    const stamp=`${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
+    const a=document.createElement('a');
+    a.href=url;
+    a.download=`angel-curio-shop-save-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1500);
+    saveBackupError=false;
+    saveBackupMessage='セーブデータをJSONファイルとして書き出しました。';
+    playSE('page');
+    return true;
+  }catch{
+    saveBackupError=true;
+    saveBackupMessage='セーブデータの書き出しに失敗しました。';
+    playSE('error');
+    return false;
+  }
+}
+function importSaveBackupText(jsonText,fromTitle=false){
+  const res=parseAndValidateSaveBackup(jsonText);
+  if(!res.ok){
+    saveBackupError=true;
+    saveBackupMessage=res.error;
+    playSE('error');
+    if(fromTitle)showTitleScreen('settings');else showAudioModal();
+    return false;
+  }
+  try{
+    for(const [k,v] of Object.entries(res.keys)){
+      localStorage.setItem(k,v);
+    }
+    hasStoredGame=!!localStorage.getItem(KEY);
+    hasLegacyGame=!!localStorage.getItem(LEGACY_KEY);
+    if(typeof BGM.reloadSettings==='function')BGM.reloadSettings();
+    if(typeof SE!=='undefined'&&typeof SE.reloadSettings==='function')SE.reloadSettings();
+    if(hasStoredGame){
+      state=load();
+    }
+    saveBackupError=false;
+    saveBackupMessage='セーブデータを読み込みました。進行状況・設定を復元しています。';
+    playSE('appraise');
+    if(fromTitle){
+      showTitleScreen('settings');
+    }else{
+      render();
+      showAudioModal();
+    }
+    return true;
+  }catch{
+    saveBackupError=true;
+    saveBackupMessage='端末の保存領域に書き込めませんでした。空き容量をご確認ください。';
+    playSE('error');
+    if(fromTitle)showTitleScreen('settings');else showAudioModal();
+    return false;
+  }
+}
+function promptImportSaveBackup(fromTitle=false){
+  const input=document.createElement('input');
+  input.type='file';
+  input.accept='.json,application/json';
+  input.addEventListener('change',()=>{
+    const file=input.files?.[0];
+    if(!file)return;
+    const reader=new FileReader();
+    reader.onload=()=>importSaveBackupText(String(reader.result||''),fromTitle);
+    reader.onerror=()=>{
+      saveBackupError=true;
+      saveBackupMessage='ファイルの読み込みに失敗しました。';
+      playSE('error');
+      if(fromTitle)showTitleScreen('settings');else showAudioModal();
+    };
+    reader.readAsText(file,'utf-8');
+  });
+  input.click();
+}
 function syncAudioModalFullscreenButton(){
   const btn=$('#modal .modal-fs-btn');if(!btn)return;
   const st=getGameFullscreenState();
@@ -399,9 +525,11 @@ function syncAudioModalFullscreenButton(){
 }
 function showAudioModal(){
   closeModal();
-  const bgm=BGM.getSettings(),se=typeof SE!=='undefined'?SE.getSettings():{volume:75,muted:!!state.muted},fs=getGameFullscreenState();
-  const fsHtml=fs.standalone&&!fs.supported?'<p class="hint">ホーム画面Webアプリとして全画面起動中です。</p>':`<div class="audio-setting-row"><strong>画面表示</strong><button class="btn small modal-fs-btn" data-act="modal-fullscreen-toggle" data-fullscreen="${fs.active?'true':'false'}" aria-pressed="${fs.active?'true':'false'}" aria-label="${fs.active?'全画面表示を解除':'全画面表示に切り替え'}"><svg class="modal-fs-expand" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><svg class="modal-fs-exit" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><span class="modal-fs-label">${fs.active?'EXIT FULLSCREEN':'FULLSCREEN'}</span></button></div><p class="hint" style="margin:0">PCでは「Esc」キーでも全画面を解除できます。</p>`;
-  $('#modal').innerHTML=`<div class="modal audio-settings-modal" role="dialog" aria-modal="true" aria-label="設定（音量・画面表示）"><button class="btn small close" data-act="close">閉じる ×</button><div class="overline">SETTINGS</div><h2>設定</h2><div class="audio-setting-group">${fsHtml}</div><div class="audio-setting-group"><div class="audio-setting-row"><strong>BGM</strong><button class="btn small" data-act="modal-bgm-toggle">BGM ${bgm.enabled?'ON':'OFF'}</button></div><label for="bgm-volume">BGM音量：<span id="bgm-volume-label">${bgm.volume}</span>％</label><input id="bgm-volume" aria-label="BGM音量" type="range" min="0" max="100" step="1" value="${bgm.volume}"></div><div class="audio-setting-group"><div class="audio-setting-row"><strong>効果音（SE）</strong><button class="btn small" data-act="modal-se-toggle">効果音 ${state.muted?'OFF':'ON'}</button></div><label for="se-volume">効果音音量：<span id="se-volume-label">${se.volume}</span>％</label><input id="se-volume" aria-label="効果音音量" type="range" min="0" max="100" step="1" value="${se.volume}"></div><p class="hint">BGMは低い％ほど静かに聴こえるよう調整されています。音量設定は自動保存されます。</p></div>`;
+  const bgm=BGM.getSettings(),se=typeof SE!=='undefined'?SE.getSettings():{volume:75,muted:!!state.muted},fs=getGameFullscreenState(),pwa=getPwaBridge()?.getState?.()||null;
+  const fsGroupHtml=fs.isSmartphonePWA?'':`<div class="audio-setting-group"><div class="audio-setting-row"><strong>画面表示</strong><button class="btn small modal-fs-btn" data-act="modal-fullscreen-toggle" data-fullscreen="${fs.active?'true':'false'}" aria-pressed="${fs.active?'true':'false'}" aria-label="${fs.active?'全画面表示を解除':'全画面表示に切り替え'}"><svg class="modal-fs-expand" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><svg class="modal-fs-exit" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><span class="modal-fs-label">${fs.active?'EXIT FULLSCREEN':'FULLSCREEN'}</span></button></div><p class="hint" style="margin:0">PCでは「Esc」キーでも全画面を解除できます。</p></div>`;
+  const saveStatusHtml=saveBackupMessage?`<p class="save-backup-status ${saveBackupError?'is-error':''}" role="status">${escapeHtml(saveBackupMessage)}</p>`:'';
+  const pwaInfoHtml=pwa?`<div class="audio-setting-group"><div class="audio-setting-row"><strong>アプリ情報${pwa.version?`（v${escapeHtml(pwa.version)}）`:''}</strong><button class="btn small" data-act="modal-check-update">${pwa.hasUpdate?'更新待機中（タイトルで適用）':'更新を確認'}</button></div><p class="hint" style="margin:0">${pwa.online?'プレイ中に強制リロードは行いません。最新版がある場合はタイトル画面で安全に適用できます。':'現在はオフラインキャッシュで動作しています。'}</p></div>`:'';
+  $('#modal').innerHTML=`<div class="modal audio-settings-modal" role="dialog" aria-modal="true" aria-label="設定（音量・画面表示・セーブ管理）"><button class="btn small close" data-act="close">閉じる ×</button><div class="overline">SETTINGS</div><h2>設定</h2>${fsGroupHtml}<div class="audio-setting-group"><div class="audio-setting-row"><strong>BGM</strong><button class="btn small" data-act="modal-bgm-toggle">BGM ${bgm.enabled?'ON':'OFF'}</button></div><label for="bgm-volume">BGM音量：<span id="bgm-volume-label">${bgm.volume}</span>％</label><input id="bgm-volume" aria-label="BGM音量" type="range" min="0" max="100" step="1" value="${bgm.volume}"></div><div class="audio-setting-group"><div class="audio-setting-row"><strong>効果音（SE）</strong><button class="btn small" data-act="modal-se-toggle">効果音 ${state.muted?'OFF':'ON'}</button></div><label for="se-volume">効果音音量：<span id="se-volume-label">${se.volume}</span>％</label><input id="se-volume" aria-label="効果音音量" type="range" min="0" max="100" step="1" value="${se.volume}"></div><div class="audio-setting-group"><div class="audio-setting-row"><strong>セーブデータの引き継ぎ・保護</strong></div><div class="save-backup-actions"><button class="btn small" data-act="save-export">セーブを書き出す</button><button class="btn small" data-act="save-import">セーブを読み込む</button></div><p class="hint" style="margin:0">ブラウザー版とアプリ版の間での引き継ぎや、万が一のバックアップに利用できます。</p>${saveStatusHtml}</div>${pwaInfoHtml}<p class="hint">BGMは低い％ほど静かに聴こえるよう調整されています。音量設定は自動保存されます。</p></div>`;
   $('#modal').classList.remove('hidden');$('#modal .close')?.focus();playSE('modalOpen');if(typeof GUIDE!=='undefined')GUIDE.sync();
 }
 window.addEventListener?.('message',e=>{if(e.origin===location.origin&&e.data?.type==='unified-viewport-sync')syncAudioModalFullscreenButton();});
@@ -604,7 +732,8 @@ window.addEventListener?.('resize',fitTitleStage);
 function titlePanel(kind,message=''){
  const bgm=BGM.getSettings();
  const se=typeof SE!=='undefined'?SE.getSettings():{volume:75,muted:!!state.muted};
- const contents=kind==='settings'?'<h2>設定</h2><p>効果音（SE）</p><button data-title-act="sound" class="title-panel-action">効果音 '+(state.muted?'OFF':'ON')+'</button><p><label for="se-volume">効果音音量：<span id="se-volume-label">'+se.volume+'</span>％</label></p><input id="se-volume" aria-label="効果音音量" type="range" min="0" max="100" step="1" value="'+se.volume+'" style="width:75%;accent-color:#cda85d"><p>BGM</p><button data-title-act="bgm-toggle" class="title-panel-action">BGM '+(bgm.enabled?'ON':'OFF')+'</button><p><label for="bgm-volume">BGM音量：<span id="bgm-volume-label">'+bgm.volume+'</span>％</label></p><input id="bgm-volume" aria-label="BGM音量" type="range" min="0" max="100" step="1" value="'+bgm.volume+'" style="width:75%;accent-color:#cda85d"><p class="title-panel-note">音量設定はゲーム進行と別に保存されます。</p>':kind==='confirm-new'?'<h2>最初から始めますか？</h2><p>現在の90日版セーブデータを上書きして、1日目から始めます。</p><button data-title-act="new-confirm" class="title-panel-action primary">上書きして始める</button>':kind==='confirm-exit'?'<h2>ゲームを終了しますか？</h2><p>セーブデータはブラウザに保持されます。</p><button data-title-act="exit-confirm" class="title-panel-action">終了する</button>':kind==='confirm-migrate'?'<h2>旧30日版データを移行しますか？</h2><p>借金残高には40,000 Gが追加され、旧セーブはそのまま保持されます。'+(hasStoredGame?'現在の90日版セーブは上書きされます。':'')+'</p><button data-title-act="migrate-confirm" class="title-panel-action primary">移行して始める</button>':kind==='exit'?'<h2>またのご来店をお待ちしております。</h2><p>セーブデータは保持されています。</p>':'<h2>セーブデータを読み込めません</h2><p>'+escapeHtml(message)+'</p>';
+ const saveStatusHtml=saveBackupMessage?`<p class="save-backup-status ${saveBackupError?'is-error':''}" role="status">${escapeHtml(saveBackupMessage)}</p>`:'';
+ const contents=kind==='settings'?'<h2>設定</h2><p>効果音（SE）</p><button data-title-act="sound" class="title-panel-action">効果音 '+(state.muted?'OFF':'ON')+'</button><p><label for="se-volume">効果音音量：<span id="se-volume-label">'+se.volume+'</span>％</label></p><input id="se-volume" aria-label="効果音音量" type="range" min="0" max="100" step="1" value="'+se.volume+'" style="width:75%;accent-color:#cda85d"><p>BGM</p><button data-title-act="bgm-toggle" class="title-panel-action">BGM '+(bgm.enabled?'ON':'OFF')+'</button><p><label for="bgm-volume">BGM音量：<span id="bgm-volume-label">'+bgm.volume+'</span>％</label></p><input id="bgm-volume" aria-label="BGM音量" type="range" min="0" max="100" step="1" value="'+bgm.volume+'" style="width:75%;accent-color:#cda85d"><div class="title-save-box"><strong>セーブデータの引き継ぎ・保護</strong><div class="title-save-actions"><button data-title-act="save-export" class="title-panel-action">書き出し</button><button data-title-act="save-import" class="title-panel-action">読み込み</button></div>'+saveStatusHtml+'</div><p class="title-panel-note">音量設定はゲーム進行と別に保存されます。</p>':kind==='confirm-new'?'<h2>最初から始めますか？</h2><p>現在の90日版セーブデータを上書きして、1日目から始めます。</p><button data-title-act="new-confirm" class="title-panel-action primary">上書きして始める</button>':kind==='confirm-exit'?'<h2>ゲームを終了しますか？</h2><p>セーブデータはブラウザに保持されます。</p><button data-title-act="exit-confirm" class="title-panel-action">終了する</button>':kind==='confirm-migrate'?'<h2>旧30日版データを移行しますか？</h2><p>借金残高には40,000 Gが追加され、旧セーブはそのまま保持されます。'+(hasStoredGame?'現在の90日版セーブは上書きされます。':'')+'</p><button data-title-act="migrate-confirm" class="title-panel-action primary">移行して始める</button>':kind==='exit'?'<h2>またのご来店をお待ちしております。</h2><p>セーブデータは保持されています。</p>':'<h2>セーブデータを読み込めません</h2><p>'+escapeHtml(message)+'</p>';
  const label=kind==='settings'?'設定':kind==='confirm-new'?'最初から始める確認':kind==='confirm-exit'?'終了確認':kind==='confirm-migrate'?'データ移行確認':kind==='exit'?'終了案内':'読み込みエラー';
  return `<div class="title-overlay-shade"><section class="title-overlay-panel" role="dialog" aria-label="${label}">${contents}<button class="title-panel-action" data-title-act="back">タイトルへ戻る</button></section></div>`;
 }
@@ -669,11 +798,11 @@ let parchmentPointer=null;
 document.addEventListener('pointerdown',e=>{parchmentPointer=e.target.closest?.('[data-dialogue-advance]')?{x:e.clientX,y:e.clientY}:null;});
 document.addEventListener('click',e=>{const pane=e.target.closest?.('[data-dialogue-advance]');if(!pane||e.target.closest('button,a,input,select,textarea,[contenteditable="true"]'))return;if(parchmentPointer&&Math.hypot(e.clientX-parchmentPointer.x,e.clientY-parchmentPointer.y)>8)return;parchmentPointer=null;advanceParchment(pane.dataset.dialogueAdvance);});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('[data-dialogue-advance]')){e.preventDefault();advanceParchment(e.target.dataset.dialogueAdvance);}});
-document.addEventListener('click',e=>{BGM.retry();if(typeof SE!=='undefined')SE.unlock();const b=e.target.closest?.('button');if(!b)return;if(b.dataset.titleAct){e.stopImmediatePropagation();if(b.disabled||titleMenuBusy)return;titleMenuBusy=true;try{const act=b.dataset.titleAct;if(act==='new'){playSE('ui');startNewFromTitle();}else if(act==='new-confirm'){playSE('ui');startNewFromTitle(true);}else if(act==='continue'){playSE('openShop');continueFromTitle();}else if(act==='codex'){playSE('page');openCodexFromTitle();}else if(act==='settings'){playSE('ui');showTitleScreen('settings');}else if(act==='exit'){playSE('ui');confirmTitleExit();}else if(act==='exit-confirm'){playSE('ui');confirmTitleExit(true);}else if(act==='back'){playSE('ui');showTitleScreen();}else if(act==='sound'){state.muted=!state.muted;if(hasStoredGame)save();showTitleScreen('settings');if(!state.muted)playSE('sell');}else if(act==='bgm-toggle'){BGM.setEnabled(!BGM.getSettings().enabled);playSE('ui');showTitleScreen('settings');}else if(act==='watch'){playSE('ui');hideTitleScreen();beginOpening(true,true);}else if(act==='migrate'){playSE('ui');migrateLegacy();}else if(act==='migrate-confirm'){playSE('ui');migrateLegacy(true);}}finally{titleMenuBusy=false;}return;}if(b.hasAttribute('data-title-codex-return')){e.stopImmediatePropagation();playSE('page');returnCodexToTitle();return;}if(titleCodexActive&&!b.hasAttribute('data-codex-page')&&!b.hasAttribute('data-codex-list'))e.stopImmediatePropagation();});
+document.addEventListener('click',e=>{BGM.retry();if(typeof SE!=='undefined')SE.unlock();const b=e.target.closest?.('button');if(!b)return;if(b.dataset.titleAct){e.stopImmediatePropagation();if(b.disabled||titleMenuBusy)return;titleMenuBusy=true;try{const act=b.dataset.titleAct;if(act==='new'){playSE('ui');startNewFromTitle();}else if(act==='new-confirm'){playSE('ui');startNewFromTitle(true);}else if(act==='continue'){playSE('openShop');continueFromTitle();}else if(act==='codex'){playSE('page');openCodexFromTitle();}else if(act==='settings'){saveBackupMessage='';saveBackupError=false;playSE('ui');showTitleScreen('settings');}else if(act==='exit'){playSE('ui');confirmTitleExit();}else if(act==='exit-confirm'){playSE('ui');confirmTitleExit(true);}else if(act==='back'){saveBackupMessage='';saveBackupError=false;playSE('ui');showTitleScreen();}else if(act==='sound'){state.muted=!state.muted;if(hasStoredGame)save();showTitleScreen('settings');if(!state.muted)playSE('sell');}else if(act==='bgm-toggle'){BGM.setEnabled(!BGM.getSettings().enabled);playSE('ui');showTitleScreen('settings');}else if(act==='save-export'){exportSaveBackup();showTitleScreen('settings');}else if(act==='save-import'){playSE('ui');promptImportSaveBackup(true);}else if(act==='watch'){playSE('ui');hideTitleScreen();beginOpening(true,true);}else if(act==='migrate'){playSE('ui');migrateLegacy();}else if(act==='migrate-confirm'){playSE('ui');migrateLegacy(true);}}finally{titleMenuBusy=false;}return;}if(b.hasAttribute('data-title-codex-return')){e.stopImmediatePropagation();playSE('page');returnCodexToTitle();return;}if(titleCodexActive&&!b.hasAttribute('data-codex-page')&&!b.hasAttribute('data-codex-list'))e.stopImmediatePropagation();});
 document.addEventListener('input',e=>{if(e.target?.id==='bgm-volume'){BGM.setVolume(e.target.value);const s=BGM.getSettings();if(s.enabled&&s.volume>0&&!BGM.getCurrent())BGM.play('shop');const label=$('#bgm-volume-label');if(label)label.textContent=s.volume;}else if(e.target?.id==='se-volume'&&typeof SE!=='undefined'){SE.setVolume(e.target.value);const label=$('#se-volume-label');if(label)label.textContent=SE.getSettings().volume;}});
 document.addEventListener('change',e=>{if(e.target?.id==='se-volume'&&typeof SE!=='undefined'){SE.setVolume(e.target.value);playSE('sell');return;}if(!e.target?.matches?.('[data-bulk-mode]'))return;const mode=e.target.value;if(!['recommended','profit','clearance'].includes(mode)||state.finished)return;state.bulkDisplayMode=mode;bulkDisplayNotice='';playSE('ui');save();render();});
 document.addEventListener('click',e=>{const button=e.target.closest?.('button[data-display-all]');if(button&&!button.disabled)replenishSameProduct(button.dataset.displayAll);});
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){if(e.target.id==='modal'){playSE('modalClose');closeModal();}return;}if(b.disabled)return;if(b.dataset.titleAct){if(b.dataset.titleAct==='new')startNewFromTitle();if(b.dataset.titleAct==='new-confirm')startNewFromTitle(true);if(b.dataset.titleAct==='continue')continueFromTitle();if(b.dataset.titleAct==='watch'){hideTitleScreen();beginOpening(true,true);}if(b.dataset.titleAct==='migrate')migrateLegacy();if(b.dataset.titleAct==='migrate-confirm')migrateLegacy(true);return;}if(b.dataset.act==='guide'&&typeof GUIDE!=='undefined'){playSE('ui');GUIDE.open();return;}if(b.dataset.act==='audio-settings'){showAudioModal();return;}if(b.dataset.act==='modal-fullscreen-toggle'){playSE('ui');toggleGameFullscreen();window.setTimeout(syncAudioModalFullscreenButton,120);return;}if(b.dataset.act==='modal-bgm-toggle'){const next=!BGM.getSettings().enabled;BGM.setEnabled(next);if(next&&BGM.getSettings().volume>0&&!BGM.getCurrent())BGM.play('shop');playSE('ui');showAudioModal();return;}if(b.dataset.act==='modal-se-toggle'){state.muted=!state.muted;save();showAudioModal();if(!state.muted)playSE('sell');return;}if(b.dataset.act==='title'){playSE('ui');showTitleScreen();return;}if(openingRun)return;if(state.activeEvent){if(b.hasAttribute('data-normal-next'))normalEventNext();else if(b.dataset.normalChoice)normalEventChoose(b.dataset.normalChoice);else if(b.hasAttribute('data-story-next'))storyEventNext();else if(b.dataset.storyChoice)storyEventChoose(b.dataset.storyChoice);return;}if(b.dataset.ledgerMode){ledgerMode=b.dataset.ledgerMode;ledgerDetail=null;playSE('page');render();return;}if(b.dataset.ledgerCat){ledgerEquipCategory=b.dataset.ledgerCat;ledgerDetail=null;playSE('page');render();return;}if(b.dataset.ledgerRange){ledgerGraphRange=b.dataset.ledgerRange==='all'?'all':Number(b.dataset.ledgerRange);playSE('ui');render();return;}if(b.dataset.ledgerDetail){ledgerDetail=b.dataset.ledgerDetail;playSE('modalOpen');render();return;}if(b.hasAttribute('data-ledger-detail-close')){ledgerDetail=null;playSE('modalClose');render();return;}if(b.dataset.warning){state.warningDismissed=`${state.day}:${state.phase}`;if(b.dataset.warning==='market')tab='market';if(b.dataset.warning==='shop')tab='shop';playSE('ui');save();render();return;}if(state.introSeen&&state.postOpeningStep<2){if(b.dataset.act==='intro-next')nextIntroLine();return;}if(b.dataset.tab){if(state.phase==='serving'&&b.dataset.tab!=='shop'&&state.service?.stage!=='reaction')return;closeModal();tab=b.dataset.tab;playSE(tab==='codex'||tab==='ledger'?'page':'ui');render();return;}if(b.dataset.speed){setSpeed(b.dataset.speed);return;}if(b.hasAttribute('data-auto-pause')){toggleAutoPause();return;}if(b.dataset.buyQty){const key=`${routeId}:${b.dataset.buyQty}`;buyAmounts[key]=Math.max(1,Math.min(10,purchaseQuantity(b.dataset.buyQty)+Number(b.dataset.delta)));playSE('ui');render();return;}if(b.dataset.buyMany){buyMany(b.dataset.buyMany,purchaseQuantity(b.dataset.buyMany));return;}if(b.dataset.display){changeDisplay(b.dataset.display,Number(b.dataset.delta));return;}if(b.dataset.locked){showLockedModal(b.dataset.locked);return;}if(b.dataset.shelfChoose!==undefined){showShelfChooser(Number(b.dataset.shelfChoose));return;}if(b.dataset.shelfAssign!==undefined){assignShelfSlot(Number(b.dataset.shelfAssign),b.dataset.shelfProduct);return;}if(b.dataset.marketPage){marketPage=Math.max(0,marketPage+Number(b.dataset.marketPage));playSE('page');render();return;}if(b.dataset.route){routeId=b.dataset.route;marketPage=0;playSE('page');render();return;}if(b.dataset.unlockRoute){unlockRoute(b.dataset.unlockRoute);return;}if(b.dataset.select){showProductModal(b.dataset.select);return;}if(b.dataset.buy){buy(b.dataset.buy);return;}if(b.dataset.appraise!==undefined){appraise(Number(b.dataset.appraise));return;}if(b.dataset.price){setPrice(state.prices[selected]+Number(b.dataset.price));return;}if(b.dataset.equip){equip(b.dataset.equip);return;}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){if(e.target.id==='modal'){playSE('modalClose');closeModal();}return;}if(b.disabled)return;if(b.dataset.titleAct){if(b.dataset.titleAct==='new')startNewFromTitle();if(b.dataset.titleAct==='new-confirm')startNewFromTitle(true);if(b.dataset.titleAct==='continue')continueFromTitle();if(b.dataset.titleAct==='watch'){hideTitleScreen();beginOpening(true,true);}if(b.dataset.titleAct==='migrate')migrateLegacy();if(b.dataset.titleAct==='migrate-confirm')migrateLegacy(true);return;}if(b.dataset.act==='guide'&&typeof GUIDE!=='undefined'){playSE('ui');GUIDE.open();return;}if(b.dataset.act==='audio-settings'){saveBackupMessage='';saveBackupError=false;showAudioModal();return;}if(b.dataset.act==='modal-fullscreen-toggle'){playSE('ui');toggleGameFullscreen();window.setTimeout(syncAudioModalFullscreenButton,120);return;}if(b.dataset.act==='save-export'){exportSaveBackup();showAudioModal();return;}if(b.dataset.act==='save-import'){playSE('ui');promptImportSaveBackup(false);return;}if(b.dataset.act==='modal-check-update'){playSE('ui');const pwa=getPwaBridge();if(pwa?.checkForUpdate){b.textContent='確認中...';b.disabled=true;Promise.resolve(pwa.checkForUpdate(true)).then(r=>{b.disabled=false;b.textContent=r?.hasUpdate?'更新待機中（タイトルで適用）':r?.offline?'オフライン中です':'最新版です';}).catch(()=>{b.disabled=false;b.textContent='確認できませんでした';});}return;}if(b.dataset.act==='modal-bgm-toggle'){const next=!BGM.getSettings().enabled;BGM.setEnabled(next);if(next&&BGM.getSettings().volume>0&&!BGM.getCurrent())BGM.play('shop');playSE('ui');showAudioModal();return;}if(b.dataset.act==='modal-se-toggle'){state.muted=!state.muted;save();showAudioModal();if(!state.muted)playSE('sell');return;}if(b.dataset.act==='title'){playSE('ui');showTitleScreen();return;}if(openingRun)return;if(state.activeEvent){if(b.hasAttribute('data-normal-next'))normalEventNext();else if(b.dataset.normalChoice)normalEventChoose(b.dataset.normalChoice);else if(b.hasAttribute('data-story-next'))storyEventNext();else if(b.dataset.storyChoice)storyEventChoose(b.dataset.storyChoice);return;}if(b.dataset.ledgerMode){ledgerMode=b.dataset.ledgerMode;ledgerDetail=null;playSE('page');render();return;}if(b.dataset.ledgerCat){ledgerEquipCategory=b.dataset.ledgerCat;ledgerDetail=null;playSE('page');render();return;}if(b.dataset.ledgerRange){ledgerGraphRange=b.dataset.ledgerRange==='all'?'all':Number(b.dataset.ledgerRange);playSE('ui');render();return;}if(b.dataset.ledgerDetail){ledgerDetail=b.dataset.ledgerDetail;playSE('modalOpen');render();return;}if(b.hasAttribute('data-ledger-detail-close')){ledgerDetail=null;playSE('modalClose');render();return;}if(b.dataset.warning){state.warningDismissed=`${state.day}:${state.phase}`;if(b.dataset.warning==='market')tab='market';if(b.dataset.warning==='shop')tab='shop';playSE('ui');save();render();return;}if(state.introSeen&&state.postOpeningStep<2){if(b.dataset.act==='intro-next')nextIntroLine();return;}if(b.dataset.tab){if(state.phase==='serving'&&b.dataset.tab!=='shop'&&state.service?.stage!=='reaction')return;closeModal();tab=b.dataset.tab;playSE(tab==='codex'||tab==='ledger'?'page':'ui');render();return;}if(b.dataset.speed){setSpeed(b.dataset.speed);return;}if(b.hasAttribute('data-auto-pause')){toggleAutoPause();return;}if(b.dataset.buyQty){const key=`${routeId}:${b.dataset.buyQty}`;buyAmounts[key]=Math.max(1,Math.min(10,purchaseQuantity(b.dataset.buyQty)+Number(b.dataset.delta)));playSE('ui');render();return;}if(b.dataset.buyMany){buyMany(b.dataset.buyMany,purchaseQuantity(b.dataset.buyMany));return;}if(b.dataset.display){changeDisplay(b.dataset.display,Number(b.dataset.delta));return;}if(b.dataset.locked){showLockedModal(b.dataset.locked);return;}if(b.dataset.shelfChoose!==undefined){showShelfChooser(Number(b.dataset.shelfChoose));return;}if(b.dataset.shelfAssign!==undefined){assignShelfSlot(Number(b.dataset.shelfAssign),b.dataset.shelfProduct);return;}if(b.dataset.marketPage){marketPage=Math.max(0,marketPage+Number(b.dataset.marketPage));playSE('page');render();return;}if(b.dataset.route){routeId=b.dataset.route;marketPage=0;playSE('page');render();return;}if(b.dataset.unlockRoute){unlockRoute(b.dataset.unlockRoute);return;}if(b.dataset.select){showProductModal(b.dataset.select);return;}if(b.dataset.buy){buy(b.dataset.buy);return;}if(b.dataset.appraise!==undefined){appraise(Number(b.dataset.appraise));return;}if(b.dataset.price){setPrice(state.prices[selected]+Number(b.dataset.price));return;}if(b.dataset.equip){equip(b.dataset.equip);return;}
   switch(b.dataset.act){case'close':playSE('modalClose');closeModal();break;case'undisplayed-choose':showUndisplayedChooser();break;case'undisplayed-dismiss':playSE('ui');state.undisplayedNoticeDismissed=undisplayedSignature();save();render();break;case'demand-details':showDemandDetails();break;case'special-order':showSpecialOrderModal();break;case'deliver-order':deliverSpecialOrder();break;case'negotiate':negotiateOffer();break;case'upsell':acceptUpsell();break;case'final-repay':finalRepay();break;case'final-confirm':finish();break;case'final-confirm-yes':finish(true);break;case'bulk-display':bulkDisplay();break;case'setprice':setPrice($('#sell-price').value);break;case'open':openShop();break;case'sell':sell();break;case'decline':decline();break;case'advance':advance();break;case'fastforward':fastForward();break;case'fastforward-confirm':fastForward(true);break;case'next':nextDay();break;case'report':showReportModal();break;case'replay':playSE('ui');beginOpening(true);break;case'title':playSE('ui');showTitleScreen();break;case'repay':repay(100);break;case'repayall':repay(state.cash);break;case'mute':state.muted=!state.muted;save();render();if(!state.muted)playSE('sell');break;case'restart':playSE('ui');restart();break;case'ending-replay':playSE('ui');replayEnding();break;case'free':playSE('openShop');state.finished=false;state.free=true;state.phase='closed';state.service=null;closeModal();save();render();break;}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').classList.contains('hidden')){playSE('modalClose');closeModal();}if(e.key==='Enter'&&e.target.id==='sell-price')setPrice(e.target.value);});
