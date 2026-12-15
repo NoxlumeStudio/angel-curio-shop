@@ -1329,3 +1329,7 @@ html[data-whole-canvas-phone] .guide-nav-btn{min-height:56px;padding:11px 22px;f
 .title-save-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .title-save-actions .title-panel-action{margin:0;width:auto;padding:8px 14px;font-size:.9rem}
 .modal,.modal .report,.history,.codex-detail-description,.shelf-choice-list{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.title-studio-credit{position:absolute;right:28px;bottom:18px;z-index:2;pointer-events:none;font:500 20px 'Noto Serif JP',Georgia,serif;letter-spacing:.12em;color:rgba(241,221,176,.78);text-shadow:0 2px 8px rgba(0,0,0,.92),0 0 2px rgba(0,0,0,.95)}
+.studio-credit-line{margin:10px 0 0;text-align:center;font-size:.82rem;letter-spacing:.08em;color:#c9ba96}
+#opening .ending-result .ending-studio-credit{margin:16px 0 0;font-size:18px;letter-spacing:.1em;color:#cbb98f}
+
