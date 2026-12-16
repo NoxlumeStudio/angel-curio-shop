@@ -32,6 +32,7 @@ const CORE_ROOT_FILES = [
   'desktop-game.html',
   'style.css',
   'manifest.webmanifest',
+  'favicon.ico',
   'pwa-manager.js',
   'whole-canvas.js',
   'whole-canvas-touch.js',
@@ -50,6 +51,9 @@ const CORE_ROOT_FILES = [
 
 // Essential visual assets bundled into the atomic core precache.
 const CORE_ASSET_FILES = [
+  'assets/icons/favicon.svg',
+  'assets/icons/favicon-16x16.png',
+  'assets/icons/favicon-32x32.png',
   'assets/icons/icon-192.png',
   'assets/icons/icon-512.png',
   'assets/icons/icon-maskable-512.png',
